@@ -1,0 +1,51 @@
+name: Truemetry
+options:
+  bundleIdPrefix: app.truemetry
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  MeasureCore:
+    path: Packages/MeasureCore
+  CaptureKit:
+    path: Packages/CaptureKit
+  Storage:
+    path: Packages/Storage
+  ExportKit:
+    path: Packages/ExportKit
+targets:
+  Truemetry:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: MeasureCore
+      - package: CaptureKit
+      - package: Storage
+      - package: ExportKit
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Truemetry
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arm64]
+        NSCameraUsageDescription: Truemetry uses the camera to measure in AR.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.truemetry.Truemetry
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_PREVIEWS: YES
+    scheme: {}
