@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -79,6 +82,34 @@ jobs:
           name: screenshots
           path: screenshots/
           if-no-files-found: warn
+
+      # Artifacts need a download; this branch lets screenshots be viewed
+      # straight on GitHub and fetched through the API.
+      - name: Publish screenshots to ci-screenshots branch
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DIR="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          WORK=$(mktemp -d)
+          cd "$WORK"
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin ci-screenshots; then git checkout -q FETCH_HEAD; fi
+          git checkout -q --orphan publish
+          rm -rf "$DIR" && mkdir -p "$DIR"
+          cp "$GITHUB_WORKSPACE"/screenshots/*.png "$DIR"/
+          git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -qm "Screenshots for $DIR at $GITHUB_SHA"
+          git push -qf origin publish:ci-screenshots
+          {
+            echo "## Simulator screenshots ($DIR)"
+            for f in "$DIR"/*.png; do
+              echo "<img src=\"https://github.com/${GITHUB_REPOSITORY}/blob/ci-screenshots/$f?raw=true\" width=\"300\">"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload simulator app
         uses: actions/upload-artifact@v4

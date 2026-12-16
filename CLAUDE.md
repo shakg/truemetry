@@ -17,7 +17,8 @@ iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD
 
 ## CI
 - `.github/workflows/ci.yml` runs on macOS: MeasureCore tests, device build, simulator build,
-  then launches the app in a simulator and uploads screenshots as the `screenshots` artifact.
+  then launches the app in a simulator and uploads screenshots as the `screenshots` artifact
+  and publishes them to the `ci-screenshots` branch under `<branch>/`.
 
 ## Notes
 - ARKit does not run in the Simulator. Test AR code on device; use Fixtures/ bundles for everything else.
