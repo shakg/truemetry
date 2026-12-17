@@ -28,10 +28,10 @@ struct TruemetryApp: App {
 }
 
 /// Launch arguments used by CI to open a given screen with sample data:
-/// `-screenshot onboarding|projects|editor`.
+/// `-screenshot onboarding|projects|editor|export`.
 enum LaunchOptions {
     enum Screen: String {
-        case onboarding, projects, editor
+        case onboarding, projects, editor, export
     }
 
     static let screenshot: Screen? = {

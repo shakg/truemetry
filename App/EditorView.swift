@@ -18,6 +18,7 @@ struct EditorView: View {
     @State private var detail: SavedMeasurement?
     @State private var listExpanded = true
     @State private var noteText = ""
+    @State private var exporting = false
 
     /// Snap and handle radius in screen points (PRD: 44 pt hit targets).
     private let hitRadius: CGFloat = 22
@@ -47,6 +48,8 @@ struct EditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
+                    .disabled(model.capture.project == nil)
                 Button("Undo", systemImage: "arrow.uturn.backward") { context.undoManager?.undo() }
                     .disabled(!(context.undoManager?.canUndo ?? false))
                 Button("Redo", systemImage: "arrow.uturn.forward") { context.undoManager?.redo() }
@@ -60,6 +63,9 @@ struct EditorView: View {
             model.notice = nil
         }
         .sensoryFeedback(.selection, trigger: model.snapTick)
+        .sheet(isPresented: $exporting) {
+            if let project = model.capture.project { ExportView(project: project, capture: model.capture) }
+        }
         .sheet(item: $detail) { m in
             MeasurementDetailView(measurement: m)
                 .presentationDetents([.medium, .large])

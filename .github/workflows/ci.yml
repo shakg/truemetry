@@ -72,7 +72,7 @@ jobs:
           # -screenshot opens a screen with sample data in an in-memory store.
           for mode in light dark; do
             xcrun simctl ui "$SIM_UDID" appearance "$mode"
-            for screen in onboarding projects editor; do
+            for screen in onboarding projects editor export; do
               xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" || true
               xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -screenshot "$screen"
               sleep 6
@@ -117,9 +117,10 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Storage tests (SwiftData, in-memory)
-        working-directory: Packages/Storage
-        run: swift test
+      - name: Storage and ExportKit tests
+        run: |
+          (cd Packages/Storage && swift test)
+          (cd Packages/ExportKit && swift test)
 
       - name: Upload simulator app
         uses: actions/upload-artifact@v4

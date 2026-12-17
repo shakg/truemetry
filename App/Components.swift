@@ -1,3 +1,4 @@
+import ExportKit
 import MeasureCore
 import SwiftUI
 import Storage
@@ -40,9 +41,10 @@ struct TierBadge: View {
 
 enum Palette {
     /// ANN-1: 8 colour presets.
-    static let colors: [Color] = [.yellow, .orange, .red, .pink, .purple, .blue, .teal, .green]
+    /// Same colours as exports (ExportKit.AnnotationStyle).
+    static let colors: [Color] = AnnotationStyle.colors.map { Color(uiColor: $0) }
     /// ANN-1: 3 line thickness presets (points).
-    static let lineWidths: [CGFloat] = [2, 3.5, 5]
+    static let lineWidths: [CGFloat] = AnnotationStyle.lineWidths
 
     static func color(_ i: Int) -> Color { colors[((i % colors.count) + colors.count) % colors.count] }
     static func lineWidth(_ i: Int) -> CGFloat { lineWidths[min(max(i, 0), lineWidths.count - 1)] }

@@ -24,3 +24,7 @@ jobs:
       - name: MeasureCore tests
         working-directory: Packages/MeasureCore
         run: swift test
+
+      - name: ExportKit tests (CSV and accuracy log)
+        working-directory: Packages/ExportKit
+        run: swift test

@@ -13,6 +13,7 @@ iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD
 ## Commands
 - Core tests: `cd Packages/MeasureCore && swift test`
 - Core tests without a Mac (MeasureCore builds on Linux): `docker run --rm -v "$PWD/Packages/MeasureCore":/pkg -w /pkg swift:6.2-noble swift test`
+- ExportKit tests (CSV/accuracy on Linux too; PDF code is iOS only): `cd Packages/ExportKit && swift test`
 - Storage tests (macOS only, SwiftData): `cd Packages/Storage && swift test`
 - Generate project: `xcodegen`
 - Device build: `xcodebuild -scheme Truemetry -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`
@@ -28,5 +29,5 @@ iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD
 ## Notes
 - ARKit does not run in the Simulator. Test AR code on device; use Fixtures/ bundles or
   `MeasureCore.SampleCapture` (synthetic room) for everything else.
-- In the Simulator, Capture offers "Add sample capture". Launch with `-screenshot onboarding|projects|editor`
+- In the Simulator, Capture offers "Add sample capture". Launch with `-screenshot onboarding|projects|editor|export`
   to open that screen with sample data in an in-memory store (CI uses this for screenshots).

@@ -47,12 +47,12 @@ struct RootView: View {
     }
 
     private func openScreenshotTarget() {
-        guard LaunchOptions.screenshot == .editor,
+        guard let shot = LaunchOptions.screenshot, shot == .editor || shot == .export,
               let project = try? Store.projects(in: context).first,
               let capture = project.sortedCaptures.first else { return }
         var p = NavigationPath()
         p.append(project)
-        p.append(capture)
+        if shot == .editor { p.append(capture) }
         path = p
     }
 }

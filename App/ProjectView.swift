@@ -8,6 +8,7 @@ struct ProjectView: View {
     let project: Project
     var onCapture: (Project) -> Void
     @State private var naming: NameRequest?
+    @State private var exporting = LaunchOptions.screenshot == .export
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
 
@@ -35,8 +36,10 @@ struct ProjectView: View {
         }
         .navigationTitle(project.name)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Rename", systemImage: "pencil") { naming = .rename(project) }
+                Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
+                    .disabled(project.sortedCaptures.isEmpty)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -52,6 +55,7 @@ struct ProjectView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
         }
+        .sheet(isPresented: $exporting) { ExportView(project: project) }
         .nameAlert(request: $naming) { _, name in
             project.name = name
             project.updatedAt = Date()
