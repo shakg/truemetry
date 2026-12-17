@@ -16,13 +16,7 @@ struct SourceBadge: View {
             .accessibilityLabel("Source: \(title)")
     }
 
-    private var title: String {
-        switch source {
-        case .surface: "Surface"
-        case .lidar: "LiDAR"
-        case .manual: "Manual"
-        }
-    }
+    private var title: String { source.title }
 
     private var color: Color {
         switch source {
@@ -133,5 +127,15 @@ struct MeasurementRow: View {
             SourceBadge(source: measurement.shown.source)
         }
         .contentShape(Rectangle())
+    }
+}
+
+extension MeasurementSource {
+    var title: String {
+        switch self {
+        case .surface: "Surface"
+        case .lidar: "LiDAR"
+        case .manual: "Manual"
+        }
     }
 }

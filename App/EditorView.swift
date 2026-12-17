@@ -258,7 +258,7 @@ struct EditorView: View {
                 ctx.fill(dot, with: .color(selected ? .white : color))
                 if selected { ctx.stroke(dot, with: .color(color), lineWidth: 3) }
             }
-            let text = "\(ValueText.text(m.shown, unit: unit)) · \(sourceTitle(m.shown.source))"
+            let text = "\(ValueText.text(m.shown, unit: unit)) · \(m.shown.source.title)"
             label(in: &ctx, text: text, at: labelPoint(m.kind, pts), color: color, bounds: f.bounds)
         }
         for note in model.capture.notes ?? [] {
@@ -318,14 +318,6 @@ struct EditorView: View {
         ctx.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(.black.opacity(0.7)))
         ctx.stroke(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(color), lineWidth: 1.5)
         ctx.draw(t, at: p)
-    }
-
-    private func sourceTitle(_ s: MeasurementSource) -> String {
-        switch s {
-        case .surface: "Surface"
-        case .lidar: "LiDAR"
-        case .manual: "Manual"
-        }
     }
 
     // MARK: Bottom panel

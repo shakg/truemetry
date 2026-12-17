@@ -34,6 +34,18 @@ public final class CaptureController: NSObject {
     /// Session failure in plain words, e.g. camera access turned off.
     public private(set) var failure: String?
 
+    // MARK: Live measuring (MEA-2)
+
+    /// What the centre of the screen hits now; nil when it hits no surface.
+    public private(set) var reticle: ResolvedPoint?
+    /// Why the centre can't be measured, in plain words.
+    public private(set) var reticleRefusal: String?
+    /// Points of the distance being placed (0 or 1).
+    public private(set) var livePending: [ResolvedPoint] = []
+    /// Finished live distances, in world coordinates of this session.
+    public private(set) var liveMeasurements: [LiveMeasurement] = []
+    @ObservationIgnored private var lastRaycast: TimeInterval = 0
+
     @ObservationIgnored private var planeEntities: [UUID: AnchorEntity] = [:]
     @ObservationIgnored private var planeIsHorizontal: [UUID: Bool] = [:]
     @ObservationIgnored private var lastDepthUpdate: TimeInterval = 0
@@ -63,11 +75,75 @@ public final class CaptureController: NSObject {
         planeEntities = [:]
         planeIsHorizontal = [:]
         refreshPlaneStats()
+        livePending = []
+        liveMeasurements = []
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     }
 
     public func pause() {
         arView.session.pause()
+    }
+
+    /// Adds the reticle point. The second point completes a distance.
+    /// - Returns: true when a point was added.
+    @discardableResult
+    public func addLivePoint() -> Bool {
+        guard let p = reticle else { return false }
+        livePending.append(p)
+        if livePending.count == 2 {
+            if case .success(let r) = MeasurementCalculator.compute(.distance, points: livePending) {
+                liveMeasurements.append(LiveMeasurement(points: livePending.map(\.world), result: r))
+            }
+            livePending = []
+        }
+        return true
+    }
+
+    public func undoLive() {
+        if !livePending.isEmpty { livePending.removeLast() } else if !liveMeasurements.isEmpty { liveMeasurements.removeLast() }
+    }
+
+    /// Running distance from the pending point to the reticle.
+    public var liveDraft: MeasurementResult? {
+        guard let a = livePending.first, let b = reticle else { return nil }
+        return try? MeasurementCalculator.compute(.distance, points: [a, b]).get()
+    }
+
+    /// Screen position of a world point in the AR view, nil when off screen or behind.
+    public func project(_ world: Vec3) -> CGPoint? {
+        let p = SIMD3<Float>(Float(world.x), Float(world.y), Float(world.z))
+        guard let cam = arView.session.currentFrame?.camera else { return nil }
+        let local = cam.transform.inverse * SIMD4<Float>(p, 1)
+        guard local.z < 0 else { return nil }
+        return arView.project(p)
+    }
+
+    private func updateReticle(_ frame: ARFrame) {
+        guard frame.timestamp - lastRaycast > 0.08 else { return }
+        lastRaycast = frame.timestamp
+        let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        let camPos = Vec3(Double(frame.camera.transform.columns.3.x), Double(frame.camera.transform.columns.3.y),
+                          Double(frame.camera.transform.columns.3.z))
+        // LiDAR: depth-backed estimated planes first; otherwise detected surfaces only.
+        var hit: (ARRaycastResult, MeasurementSource)?
+        if tier == .precision, let r = arView.raycast(from: center, allowing: .estimatedPlane, alignment: .any).first {
+            hit = (r, .lidar)
+        } else if let r = arView.raycast(from: center, allowing: .existingPlaneGeometry, alignment: .any).first {
+            hit = (r, .surface)
+        }
+        guard let (r, source) = hit else {
+            reticle = nil
+            reticleRefusal = tier == .precision ? RefusalReason.noDepth.message : RefusalReason.noSurface.message
+            return
+        }
+        let t = r.worldTransform
+        let world = Vec3(Double(t.columns.3.x), Double(t.columns.3.y), Double(t.columns.3.z))
+        var n = Vec3(Double(t.columns.1.x), Double(t.columns.1.y), Double(t.columns.1.z))
+        if n.dot(camPos - world) < 0 { n = -n }
+        let d = (world - camPos).norm
+        let sigma = ErrorModel.forSource(source).sigma(cameraDistance: d)
+        reticle = ResolvedPoint(world: world, source: source, sigma: sigma, cameraDistance: d, normal: n)
+        reticleRefusal = nil
     }
 
     /// Takes a high-resolution frame and builds a capture bundle (CAP-3). Heavy encoding
@@ -175,6 +251,7 @@ extension CaptureController: @preconcurrency ARSessionDelegate {
     public func session(_ session: ARSession, didUpdate frame: ARFrame) {
         updateTracking(frame.camera)
         if tier == .precision { updateDepthRange(frame) }
+        if isTrackingNormal { updateReticle(frame) } else { reticle = nil }
     }
 
     public func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
@@ -199,6 +276,12 @@ extension CaptureController: @preconcurrency ARSessionDelegate {
         anchors.forEach { removePlane($0.identifier) }
         refreshPlaneStats()
     }
+}
+
+/// A distance measured live in the AR view; saved with the next capture.
+public struct LiveMeasurement: Sendable, Equatable {
+    public var points: [Vec3]
+    public var result: MeasurementResult
 }
 
 public enum CaptureError: LocalizedError {

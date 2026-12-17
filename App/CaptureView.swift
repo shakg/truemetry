@@ -30,10 +30,15 @@ private struct LiveCaptureView: View {
     @State private var controller = CaptureController()
     @State private var error: String?
     @State private var shutterTick = 0
+    @State private var pointTick = 0
+    @AppStorage(UnitPreference.key) private var unitRaw = UnitPreference.defaultRaw
+
+    private var unit: LengthUnit { LengthUnit(rawValue: unitRaw) ?? .centimetres }
 
     var body: some View {
         ZStack {
             ARViewContainer(arView: controller.arView).ignoresSafeArea()
+            LiveOverlay(controller: controller, unit: unit).ignoresSafeArea()
             if controller.tier == .precision { RangeRing(range: controller.depthRange) }
             VStack {
                 hint
@@ -45,6 +50,7 @@ private struct LiveCaptureView: View {
         .onAppear { controller.start() }
         .onDisappear { controller.pause() }
         .sensoryFeedback(.impact, trigger: shutterTick)
+        .sensoryFeedback(.selection, trigger: pointTick)
         .alert("Could not save", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -96,11 +102,20 @@ private struct LiveCaptureView: View {
             .disabled(!controller.canCapture)
             .accessibilityLabel("Take photo")
             Spacer()
-            Text("\(controller.planeCount)")
-                .font(.headline.monospacedDigit())
-                .frame(width: 56, height: 56)
-                .background(.ultraThinMaterial, in: Circle())
-                .accessibilityLabel("\(controller.planeCount) surfaces found")
+            Button {
+                if controller.addLivePoint() { pointTick += 1 }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.title2.weight(.semibold))
+                    .frame(width: 56, height: 56)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .disabled(controller.reticle == nil)
+            .opacity(controller.reticle == nil ? 0.4 : 1)
+            .accessibilityLabel(controller.livePending.isEmpty ? "Add start point" : "Add end point")
+            .contextMenu {
+                Button("Undo last point", systemImage: "arrow.uturn.backward") { controller.undoLive() }
+            }
         }
         .foregroundStyle(.white)
     }
@@ -112,6 +127,12 @@ private struct LiveCaptureView: View {
             do {
                 let frame = try await controller.capture(displayRotation: turns)
                 let capture = try Store.add(frame.bundle, thumbnail: frame.thumbnail, to: project, in: context)
+                // Live distances share the capture's world frame, so they carry over as-is.
+                for (i, live) in controller.liveMeasurements.enumerated() {
+                    let m = SavedMeasurement(result: live.result, points: live.points, colorIndex: i % Palette.colors.count)
+                    context.insert(m)
+                    m.capture = capture
+                }
                 try context.save()
                 onDone(capture)
             } catch {
@@ -122,6 +143,54 @@ private struct LiveCaptureView: View {
 
     private static var interfaceOrientation: UIInterfaceOrientation {
         (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.interfaceOrientation ?? .portrait
+    }
+}
+
+/// Reticle and live distances drawn over the AR view (MEA-2).
+private struct LiveOverlay: View {
+    let controller: CaptureController
+    let unit: LengthUnit
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+            Canvas { ctx, size in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                for (i, m) in controller.liveMeasurements.enumerated() {
+                    let color = Palette.color(i)
+                    guard let a = controller.project(m.points[0]), let b = controller.project(m.points[1]) else { continue }
+                    line(&ctx, a, b, color: color, dashed: false)
+                    tag(&ctx, "\(ValueText.text(m.result, unit: unit)) · \(m.result.source.title)", at: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 18))
+                }
+                if let start = controller.livePending.first, let a = controller.project(start.world) {
+                    line(&ctx, a, center, color: .white, dashed: true)
+                    if let r = controller.liveDraft {
+                        tag(&ctx, "\(ValueText.text(r, unit: unit)) · \(r.source.title)", at: CGPoint(x: center.x, y: center.y - 44))
+                    }
+                }
+                let ok = controller.reticle != nil
+                let ring = Path(ellipseIn: CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28))
+                ctx.stroke(ring, with: .color(ok ? .white : .white.opacity(0.4)), lineWidth: 2.5)
+                ctx.fill(Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)),
+                         with: .color(ok ? .white : .clear))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func line(_ ctx: inout GraphicsContext, _ a: CGPoint, _ b: CGPoint, color: Color, dashed: Bool) {
+        var p = Path()
+        p.addLines([a, b])
+        let style = StrokeStyle(lineWidth: 3, lineCap: .round, dash: dashed ? [8, 6] : [])
+        ctx.stroke(p, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: style.dash))
+        ctx.stroke(p, with: .color(color), style: style)
+    }
+
+    private func tag(_ ctx: inout GraphicsContext, _ text: String, at p: CGPoint) {
+        let t = ctx.resolve(Text(text).font(.callout.weight(.semibold)).foregroundStyle(.white))
+        let s = t.measure(in: CGSize(width: 320, height: 60))
+        let rect = CGRect(x: p.x - s.width / 2 - 10, y: p.y - s.height / 2 - 5, width: s.width + 20, height: s.height + 10)
+        ctx.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(.black.opacity(0.65)))
+        ctx.draw(t, at: p)
     }
 }
 
