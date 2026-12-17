@@ -288,7 +288,6 @@ struct EditorView: View {
     private var draftHint: String {
         switch model.tool {
         case .angle: model.draft.count == 1 ? "Tap the corner" : "Tap the end of the second side"
-        case .surfaceAngle: "Tap the second surface"
         case .circle: model.draft.count == 1 ? "Tap a second point on the edge" : "Tap a third point on the edge"
         default: "Tap the second point"
         }

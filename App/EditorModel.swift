@@ -20,7 +20,7 @@ enum PhotoLoader {
 }
 
 enum EditorTool: String, CaseIterable, Identifiable {
-    case distance, polyline, height, area, angle, circle, surfaceAngle, note
+    case distance, polyline, height, area, angle, circle, note
 
     var id: String { rawValue }
     var kind: MeasurementKind? { MeasurementKind(rawValue: rawValue) }
@@ -103,7 +103,7 @@ final class EditorModel {
     func resolve(sensorPixel: Vec2, radius: Double, excluding: (UUID, Int)? = nil,
                  kind: MeasurementKind? = nil) -> Result<SnappedPoint, RefusalReason> {
         guard var s = snapper else { return .failure(.noSurface) }
-        // Surface angles need each surface's orientation, so no snapping to points or edges.
+        // Surface angles saved before the tool was removed still edit without snapping.
         if (kind ?? tool.kind) == .surfaceAngle {
             return s.resolver.resolve(pixel: sensorPixel).map { SnappedPoint(point: $0, kind: .none) }
         }

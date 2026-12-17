@@ -164,13 +164,14 @@ All items are required for launch unless marked (P1), which ships only if M3 has
 
 **Measure (MEA)**
 
-- MEA-1: Tools: distance (2 points), polyline length, height (vertical from a floor point), area (polygon on one surface), angle (3 points, and between two surfaces).
+- MEA-1: Tools: distance (2 points), polyline length, height (vertical from a floor point), area (polygon on one surface), angle (3 points). The angle between two surfaces is removed for now; saved ones still show and export.
 - MEA-2: Works live in AR and later on the saved photo with the same tools.
 - MEA-3: Snapping to surface edges, corners (2 or 3 plane intersections) and existing points; a magnifier loupe while dragging.
 - MEA-4: Every value shows a source badge (Surface or LiDAR) and an estimated error (±).
 - MEA-5: Points that can’t be resolved are refused with a reason, never guessed.
 - MEA-6: Manual override: user types a tape-measured value; it is shown as “Manual” and kept in exports.
 - MEA-7: Units: mm, cm, m, in, ft-in with fractions (1/16); default from device locale.
+- MEA-8: Spirit level in the live AR view: for the surface under the reticle, the angle off level (floors, tables, shelves) or off plumb (walls, doors), slope (mm/m or in/ft), ± and source, a bubble, and an arrow to the high side. Not saved as a measurement.
 
 **Annotate (ANN)**
 
