@@ -17,56 +17,73 @@ struct ProjectsView: View {
     @State private var showDeleted = false
 
     var body: some View {
+        projectList
+            .overlay { emptyState }
+            .searchable(text: $search, prompt: "Projects and labels")
+            .navigationTitle("Projects")
+            .toolbar { toolbarContent }
+            .safeAreaInset(edge: .bottom) { captureButton }
+            .nameAlert(request: $naming, onSave: save)
+            .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showDeleted) { RecentlyDeletedView() }
+    }
+
+    private var projectList: some View {
         List {
             ForEach(filtered) { project in
-                NavigationLink(value: project) {
-                    ProjectRow(project: project)
-                }
-                .contextMenu {
-                    Button("Rename", systemImage: "pencil") { naming = .rename(project) }
-                    Button("Delete", systemImage: "trash", role: .destructive) { Store.softDelete(project) }
-                }
-                .swipeActions {
-                    Button("Delete", systemImage: "trash", role: .destructive) { Store.softDelete(project) }
-                    Button("Rename", systemImage: "pencil") { naming = .rename(project) }.tint(.indigo)
-                }
+                row(project)
             }
-            .onMove(perform: search.isEmpty ? move : nil)
-        }
-        .overlay {
-            if projects.isEmpty {
-                ContentUnavailableView("No projects", systemImage: "folder",
-                                       description: Text("Tap Capture to start your first project."))
-            } else if filtered.isEmpty {
-                ContentUnavailableView.search(text: search)
+            .onMove { from, to in
+                if search.isEmpty { move(from: from, to: to) }
             }
         }
-        .searchable(text: $search, prompt: "Projects and labels")
-        .navigationTitle("Projects")
-        .toolbar { toolbarContent }
-        .safeAreaInset(edge: .bottom) {
-            Button {
-                if let p = try? Store.currentProject(in: context) { onCapture(p) }
-            } label: {
-                Label("Capture", systemImage: "camera.fill")
-                    .font(.title3.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 56)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
+    }
+
+    private func row(_ project: Project) -> some View {
+        NavigationLink(value: project) {
+            ProjectRow(project: project)
         }
-        .nameAlert(request: $naming) { request, name in
-            switch request {
-            case .create: _ = try? Store.addProject(named: name, in: context)
-            case .rename(let p):
-                p.name = name
-                p.updatedAt = Date()
-            }
+        .contextMenu {
+            Button("Rename", systemImage: "pencil") { naming = .rename(project) }
+            Button("Delete", systemImage: "trash", role: .destructive) { Store.softDelete(project) }
         }
-        .sheet(isPresented: $showSettings) { SettingsView() }
-        .sheet(isPresented: $showDeleted) { RecentlyDeletedView() }
+        .swipeActions {
+            Button("Delete", systemImage: "trash", role: .destructive) { Store.softDelete(project) }
+            Button("Rename", systemImage: "pencil") { naming = .rename(project) }.tint(.indigo)
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if projects.isEmpty {
+            ContentUnavailableView("No projects", systemImage: "folder",
+                                   description: Text("Tap Capture to start your first project."))
+        } else if filtered.isEmpty {
+            ContentUnavailableView.search(text: search)
+        }
+    }
+
+    private var captureButton: some View {
+        Button {
+            if let p = try? Store.currentProject(in: context) { onCapture(p) }
+        } label: {
+            Label("Capture", systemImage: "camera.fill")
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 56)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+    }
+
+    private func save(_ request: NameRequest, _ name: String) {
+        switch request {
+        case .create:
+            _ = try? Store.addProject(named: name, in: context)
+        case .rename(let p):
+            p.name = name
+            p.updatedAt = Date()
+        }
     }
 
     @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
@@ -103,6 +120,12 @@ struct ProjectsView: View {
 private struct ProjectRow: View {
     let project: Project
 
+    private func subtitle(_ n: Int) -> String {
+        let noun = n == 1 ? "capture" : "captures"
+        let date = project.updatedAt.formatted(date: .abbreviated, time: .omitted)
+        return "\(n) \(noun) · \(date)"
+    }
+
     var body: some View {
         let captures = project.sortedCaptures
         HStack(spacing: 12) {
@@ -111,7 +134,7 @@ private struct ProjectRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
                 Text(project.name).font(.headline)
-                Text("\(captures.count) \(captures.count == 1 ? "capture" : "captures") · \(project.updatedAt.formatted(date: .abbreviated, time: .omitted))")
+                Text(subtitle(captures.count))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
