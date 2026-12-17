@@ -1,0 +1,139 @@
+import Foundation
+
+/// A tap resolved to a world point, with where it came from and its error.
+public struct ResolvedPoint: Equatable, Sendable {
+    public var world: Vec3
+    public var source: MeasurementSource
+    /// One-sigma error (metres).
+    public var sigma: Double
+    public var cameraDistance: Double
+    public var normal: Vec3?
+    /// Plane the point lies on, when it came from a saved surface.
+    public var planeID: UUID?
+
+    public init(world: Vec3, source: MeasurementSource, sigma: Double, cameraDistance: Double,
+                normal: Vec3? = nil, planeID: UUID? = nil) {
+        self.world = world
+        self.source = source
+        self.sigma = sigma
+        self.cameraDistance = cameraDistance
+        self.normal = normal
+        self.planeID = planeID
+    }
+}
+
+/// Why a tap could not be turned into a point (PRD MEA-5: refuse, never guess).
+public enum RefusalReason: String, Error, Sendable, Codable {
+    case outsideImage
+    /// Surface mode: the ray hits no saved surface.
+    case noSurface
+    /// Precision mode: no valid depth and no saved surface at the pixel.
+    case noDepth
+    case tooFewPoints
+    case pointsNotOnOnePlane
+
+    /// Plain-words reason for the "Can't measure here" message.
+    public var message: String {
+        switch self {
+        case .outsideImage: "This point is outside the photo."
+        case .noSurface: "No surface was detected here. Scan this area before taking the photo."
+        case .noDepth: "No depth here. Try a point closer than 5 m on a non-reflective surface."
+        case .tooFewPoints: "Add more points."
+        case .pointsNotOnOnePlane: "Area points must lie on one flat surface."
+        }
+    }
+}
+
+public enum MeasurementKind: String, Sendable, Codable, CaseIterable {
+    /// Straight distance between 2 points (metres).
+    case distance
+    /// Sum of segment lengths through 2+ points (metres).
+    case polyline
+    /// Vertical difference between 2 points along world y (metres).
+    case height
+    /// Area of a polygon of 3+ points on one plane (square metres).
+    case area
+    /// Angle at the middle of 3 points (radians).
+    case angle
+
+    public var minPoints: Int {
+        switch self {
+        case .distance, .height, .polyline: 2
+        case .area, .angle: 3
+        }
+    }
+}
+
+/// A computed value with its source and ± (2 sigma).
+public struct MeasurementResult: Equatable, Sendable {
+    public var kind: MeasurementKind
+    /// SI value: metres, square metres or radians.
+    public var value: Double
+    /// Shown ± (2 sigma), same unit as `value`.
+    public var error: Double
+    public var source: MeasurementSource
+    /// True when any point is farther than the error model's far distance.
+    public var farWarning: Bool
+
+    public init(kind: MeasurementKind, value: Double, error: Double, source: MeasurementSource, farWarning: Bool = false) {
+        self.kind = kind
+        self.value = value
+        self.error = error
+        self.source = source
+        self.farWarning = farWarning
+    }
+
+    /// User-typed tape value (MEA-6). `error` is the user's stated tolerance, if any.
+    public static func manual(kind: MeasurementKind, value: Double, error: Double = 0) -> MeasurementResult {
+        MeasurementResult(kind: kind, value: value, error: error, source: .manual)
+    }
+}
+
+public enum MeasurementCalculator {
+    /// Maximum distance of an area point from the polygon's best-fit plane.
+    public static let areaPlanarityTolerance = 0.03
+
+    public static func compute(_ kind: MeasurementKind, points: [ResolvedPoint],
+                               farDistance: Double = 3) -> Result<MeasurementResult, RefusalReason> {
+        guard points.count >= kind.minPoints, kind != .angle || points.count == 3 else {
+            return .failure(.tooFewPoints)
+        }
+        let world = points.map(\.world)
+        if kind == .area {
+            guard let fit = PlaneFitter.leastSquares(world),
+                  world.allSatisfy({ abs(fit.plane.signedDistance(to: $0)) <= areaPlanarityTolerance }) else {
+                return .failure(.pointsNotOnOnePlane)
+            }
+        }
+        let f = function(for: kind)
+        let sigma = ErrorPropagation.sigma(of: f, points: world, sigmas: points.map(\.sigma))
+        let source: MeasurementSource = points.allSatisfy { $0.source == .lidar } ? .lidar : .surface
+        return .success(MeasurementResult(
+            kind: kind, value: f(world), error: 2 * sigma, source: source,
+            farWarning: points.contains { $0.cameraDistance > farDistance }
+        ))
+    }
+
+    public static func function(for kind: MeasurementKind) -> ([Vec3]) -> Double {
+        switch kind {
+        case .distance: { ($0[1] - $0[0]).norm }
+        case .polyline: { p in zip(p, p.dropFirst()).reduce(0) { $0 + ($1.1 - $1.0).norm } }
+        case .height: { abs($0[1].y - $0[0].y) }
+        case .area: polygonArea
+        case .angle: { p in
+            guard let u = (p[0] - p[1]).normalized(), let v = (p[2] - p[1]).normalized() else { return 0 }
+            return acos(max(-1, min(1, u.dot(v))))
+        }
+        }
+    }
+
+    /// Area of a planar 3D polygon (vector area magnitude).
+    public static func polygonArea(_ p: [Vec3]) -> Double {
+        guard p.count >= 3 else { return 0 }
+        var s = Vec3.zero
+        for i in p.indices {
+            s += p[i].cross(p[(i + 1) % p.count])
+        }
+        return s.norm / 2
+    }
+}
