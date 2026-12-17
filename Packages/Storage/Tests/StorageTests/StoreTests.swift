@@ -24,6 +24,10 @@ import MeasureCore
         #expect(back.depth?.width == 256)
         #expect(capture.tier == .precision)
         #expect(project.sortedCaptures.count == 1)
+        #expect(capture.isSample)
+        #expect(capture.byteSize > 256 * 192 * 2)
+        #expect(try Store.bytesUsed(in: ctx) == capture.byteSize)
+        #expect(try Store.countedCaptures(in: ctx) == 0)
     }
 
     @Test func measurementKeepsPointsSourceAndManualOverride() throws {

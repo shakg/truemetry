@@ -29,5 +29,5 @@ iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD
 ## Notes
 - ARKit does not run in the Simulator. Test AR code on device; use Fixtures/ bundles or
   `MeasureCore.SampleCapture` (synthetic room) for everything else.
-- In the Simulator, Capture offers "Add sample capture". Launch with `-screenshot onboarding|projects|editor|export`
+- In the Simulator, Capture offers "Add sample capture". Launch with `-screenshot onboarding|projects|editor|export|paywall`
   to open that screen with sample data in an in-memory store (CI uses this for screenshots).

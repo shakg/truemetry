@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     @State private var path = NavigationPath()
     @State private var captureProject: Project?
+    @State private var showPaywall = LaunchOptions.screenshot == .paywall
 
     var body: some View {
         if showOnboarding {
@@ -35,6 +36,7 @@ struct RootView: View {
                 }
             }
             .task { openScreenshotTarget() }
+            .sheet(isPresented: $showPaywall) { PaywallView() }
         }
     }
 

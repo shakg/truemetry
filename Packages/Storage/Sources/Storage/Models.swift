@@ -35,6 +35,10 @@ public final class Capture {
     public var createdAt: Date = Date()
     public var tierRaw: String = DeviceTier.surface.rawValue
     public var deletedAt: Date?
+    /// Bytes of all bundle files and the thumbnail, for the iCloud storage figure (SYN-4).
+    public var byteSize: Int = 0
+    /// Synthetic sample (Simulator demo); does not count toward the free limit.
+    public var isSample: Bool = false
     /// Small JPEG for lists.
     @Attribute(.externalStorage) public var thumbnail: Data?
     // Capture bundle files (see MeasureCore.CaptureBundleCodec). Large ones are external
@@ -60,6 +64,8 @@ public final class Capture {
         photo = files[CaptureBundleCodec.photoFile]
         depth = files[CaptureBundleCodec.depthFile]
         confidence = files[CaptureBundleCodec.confidenceFile]
+        byteSize = files.values.reduce(0) { $0 + $1.count } + (thumbnail?.count ?? 0)
+        isSample = bundle.meta.deviceModel == "Sample"
     }
 
     public var tier: DeviceTier { DeviceTier(rawValue: tierRaw) ?? .surface }

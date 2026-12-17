@@ -8,10 +8,27 @@ public enum Store {
     public static let retentionDays = 30
     public static let defaultProjectName = "My first project"
 
-    /// Local store. CloudKit sync (SYN-1) is switched on in M2 with entitlements.
-    public static func container(inMemory: Bool = false) throws -> ModelContainer {
-        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory, cloudKitDatabase: .none)
+    public static let cloudContainerID = "iCloud.app.truemetry.Truemetry"
+    /// Free tier: captures allowed before Pro (PAY-1).
+    public static let freeCaptureLimit = 3
+
+    /// - Parameter cloudSync: sync through the CloudKit private database (SYN-1). Needs the
+    ///   iCloud entitlement; without it, pass false.
+    public static func container(inMemory: Bool = false, cloudSync: Bool = false) throws -> ModelContainer {
+        let db: ModelConfiguration.CloudKitDatabase = cloudSync && !inMemory ? .private(cloudContainerID) : .none
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory, cloudKitDatabase: db)
         return try ModelContainer(for: schema, configurations: [config])
+    }
+
+    /// Captures that count toward the free limit: every real capture still stored,
+    /// including Recently Deleted, so deleting doesn't reset the count.
+    public static func countedCaptures(in context: ModelContext) throws -> Int {
+        try context.fetch(FetchDescriptor<Capture>()).filter { !$0.isSample }.count
+    }
+
+    /// Bytes used by all captures (SYN-4).
+    public static func bytesUsed(in context: ModelContext) throws -> Int {
+        try context.fetch(FetchDescriptor<Capture>()).reduce(0) { $0 + $1.byteSize }
     }
 
     /// Live projects, in list order.

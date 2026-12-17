@@ -1,0 +1,33 @@
+{
+  "identifier" : "4C1F0E8A-6B0D-4C55-9D0B-2F2E5A1E7C11",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "19.99",
+      "familyShareable" : true,
+      "internalID" : "6739000001",
+      "localizations" : [
+        {
+          "description" : "Unlimited captures, one-time purchase.",
+          "displayName" : "Truemetry Pro",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "app.truemetry.pro",
+      "referenceName" : "Truemetry Pro",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

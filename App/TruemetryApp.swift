@@ -8,11 +8,7 @@ struct TruemetryApp: App {
 
     init() {
         let shot = LaunchOptions.screenshot
-        do {
-            container = try Store.container(inMemory: shot != nil)
-        } catch {
-            fatalError("Could not open the store: \(error)")
-        }
+        container = Self.makeContainer(inMemory: shot != nil)
         let context = container.mainContext
         context.undoManager = UndoManager()
         if shot != nil { SampleData.seed(context) }
@@ -22,16 +18,37 @@ struct TruemetryApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .task { await Purchases.shared.start() }
         }
         .modelContainer(container)
     }
+
+    /// CloudKit sync when the user hasn't turned it off (SYN-1). The Simulator build is
+    /// unsigned, so it has no iCloud entitlement and stays local.
+    private static func makeContainer(inMemory: Bool) -> ModelContainer {
+        #if targetEnvironment(simulator)
+        let cloud = false
+        #else
+        let cloud = UserDefaults.standard.object(forKey: SyncSettings.enabledKey) as? Bool ?? true
+        #endif
+        if let c = try? Store.container(inMemory: inMemory, cloudSync: cloud) { return c }
+        do {
+            return try Store.container(inMemory: inMemory, cloudSync: false)
+        } catch {
+            fatalError("Could not open the store: \(error)")
+        }
+    }
+}
+
+enum SyncSettings {
+    static let enabledKey = "iCloudSync"
 }
 
 /// Launch arguments used by CI to open a given screen with sample data:
-/// `-screenshot onboarding|projects|editor|export`.
+/// `-screenshot onboarding|projects|editor|export|paywall`.
 enum LaunchOptions {
     enum Screen: String {
-        case onboarding, projects, editor, export
+        case onboarding, projects, editor, export, paywall
     }
 
     static let screenshot: Screen? = {

@@ -31,6 +31,7 @@ private struct LiveCaptureView: View {
     @State private var error: String?
     @State private var shutterTick = 0
     @State private var pointTick = 0
+    @State private var showPaywall = false
     @AppStorage(UnitPreference.key) private var unitRaw = UnitPreference.defaultRaw
 
     private var unit: LengthUnit { LengthUnit(rawValue: unitRaw) ?? .centimetres }
@@ -51,6 +52,7 @@ private struct LiveCaptureView: View {
         .onDisappear { controller.pause() }
         .sensoryFeedback(.impact, trigger: shutterTick)
         .sensoryFeedback(.selection, trigger: pointTick)
+        .sheet(isPresented: $showPaywall) { PaywallView() }
         .alert("Could not save", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -121,6 +123,12 @@ private struct LiveCaptureView: View {
     }
 
     private func shoot() {
+        // PAY-1: the shutter tap after the free captures opens the paywall.
+        let used = (try? Store.countedCaptures(in: context)) ?? 0
+        if !Purchases.shared.isPro && used >= Store.freeCaptureLimit {
+            showPaywall = true
+            return
+        }
         shutterTick += 1
         let turns = displayRotation(for: Self.interfaceOrientation)
         Task {

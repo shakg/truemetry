@@ -72,7 +72,7 @@ jobs:
           # -screenshot opens a screen with sample data in an in-memory store.
           for mode in light dark; do
             xcrun simctl ui "$SIM_UDID" appearance "$mode"
-            for screen in onboarding projects editor export; do
+            for screen in onboarding projects editor export paywall; do
               xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" || true
               xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -screenshot "$screen"
               sleep 6
