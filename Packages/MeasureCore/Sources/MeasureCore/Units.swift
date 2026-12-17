@@ -115,3 +115,54 @@ public enum UnitFormatter {
         return (neg ? "-" : "") + "\(feet)' \(inchText)\""
     }
 }
+
+/// Parses typed lengths for manual override (MEA-6). Returns metres, or nil if the text
+/// is not a length. Accepts "," or "." decimals, inch fractions like "3 1/2", and
+/// feet-inches like `5' 3 1/2"`. A bare number in feet-inches mode is feet.
+public enum UnitParser {
+    public static func length(_ text: String, unit: LengthUnit) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard !t.isEmpty else { return nil }
+        let inch = UnitFormatter.metresPerInch
+        switch unit {
+        case .millimetres: return number(strip(t, "mm")).map { $0 / 1000 }
+        case .centimetres: return number(strip(t, "cm")).map { $0 / 100 }
+        case .metres: return number(strip(t, "m")).map { $0 }
+        case .inches: return inches(strip(strip(t, "in"), "\"")).map { $0 * inch }
+        case .feetInches:
+            let parts = t.split(separator: "'", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 1 { return number(strip(t, "ft")).map { $0 * 12 * inch } }
+            guard let feet = number(String(parts[0])) else { return nil }
+            let rest = strip(strip(String(parts[1]), "in"), "\"")
+            let ins = rest.isEmpty ? 0 : inches(rest)
+            return ins.map { (feet * 12 + $0) * inch }
+        }
+    }
+
+    private static func strip(_ s: String, _ suffix: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        return t.hasSuffix(suffix) ? String(t.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces) : t
+    }
+
+    private static func number(_ s: String) -> Double? {
+        guard let v = Double(s.trimmingCharacters(in: .whitespaces)), v.isFinite, v >= 0 else { return nil }
+        return v
+    }
+
+    /// "3", "3.5", "1/2" or "3 1/2".
+    private static func inches(_ s: String) -> Double? {
+        let parts = s.split(separator: " ").map(String.init)
+        func fraction(_ f: String) -> Double? {
+            let nd = f.split(separator: "/")
+            guard nd.count == 2, let n = number(String(nd[0])), let d = number(String(nd[1])), d > 0 else { return nil }
+            return n / d
+        }
+        switch parts.count {
+        case 1: return parts[0].contains("/") ? fraction(parts[0]) : number(parts[0])
+        case 2:
+            guard let w = number(parts[0]), let f = fraction(parts[1]) else { return nil }
+            return w + f
+        default: return nil
+        }
+    }
+}

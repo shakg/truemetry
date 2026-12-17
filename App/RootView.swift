@@ -1,0 +1,58 @@
+import SwiftData
+import SwiftUI
+import Storage
+
+struct RootView: View {
+    @AppStorage("didOnboard") private var didOnboard = false
+    @Environment(\.modelContext) private var context
+    @State private var path = NavigationPath()
+    @State private var captureProject: Project?
+
+    var body: some View {
+        if showOnboarding {
+            OnboardingView {
+                didOnboard = true
+                captureProject = try? Store.currentProject(in: context)
+            }
+        } else {
+            NavigationStack(path: $path) {
+                ProjectsView(onCapture: { captureProject = $0 })
+                    .navigationDestination(for: Project.self) { project in
+                        ProjectView(project: project, onCapture: { captureProject = $0 })
+                    }
+                    .navigationDestination(for: Capture.self) { capture in
+                        EditorView(capture: capture)
+                    }
+            }
+            .fullScreenCover(item: $captureProject) { project in
+                CaptureView(project: project) { capture in
+                    captureProject = nil
+                    guard let capture else { return }
+                    var p = NavigationPath()
+                    p.append(project)
+                    p.append(capture)
+                    path = p
+                }
+            }
+            .task { openScreenshotTarget() }
+        }
+    }
+
+    private var showOnboarding: Bool {
+        switch LaunchOptions.screenshot {
+        case .onboarding: true
+        case .some: false
+        case nil: !didOnboard
+        }
+    }
+
+    private func openScreenshotTarget() {
+        guard LaunchOptions.screenshot == .editor,
+              let project = try? Store.projects(in: context).first,
+              let capture = project.sortedCaptures.first else { return }
+        var p = NavigationPath()
+        p.append(project)
+        p.append(capture)
+        path = p
+    }
+}

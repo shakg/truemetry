@@ -33,6 +33,10 @@ jobs:
           swift --version
           brew install xcodegen
 
+      - name: Storage tests (SwiftData, in-memory)
+        working-directory: Packages/Storage
+        run: swift test
+
       - name: Generate Xcode project
         run: xcodegen
 
@@ -69,12 +73,15 @@ jobs:
           xcrun simctl boot "$SIM_UDID" || true
           xcrun simctl bootstatus "$SIM_UDID" -b
           xcrun simctl install "$SIM_UDID" "$APP"
+          # -screenshot opens a screen with sample data in an in-memory store.
           for mode in light dark; do
             xcrun simctl ui "$SIM_UDID" appearance "$mode"
-            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" || true
-            xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
-            sleep 6
-            xcrun simctl io "$SIM_UDID" screenshot "screenshots/launch-$mode.png"
+            for screen in onboarding projects editor; do
+              xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" || true
+              xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -screenshot "$screen"
+              sleep 6
+              xcrun simctl io "$SIM_UDID" screenshot "screenshots/$screen-$mode.png"
+            done
           done
           ls -la screenshots
 

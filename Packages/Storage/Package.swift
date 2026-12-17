@@ -8,5 +8,6 @@ let package = Package(
     dependencies: [.package(path: "../MeasureCore")],
     targets: [
         .target(name: "Storage", dependencies: ["MeasureCore"]),
+        .testTarget(name: "StorageTests", dependencies: ["Storage"]),
     ]
 )
