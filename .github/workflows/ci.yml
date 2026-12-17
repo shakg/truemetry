@@ -33,10 +33,6 @@ jobs:
           swift --version
           brew install xcodegen
 
-      - name: Storage tests (SwiftData, in-memory)
-        working-directory: Packages/Storage
-        run: swift test
-
       - name: Generate Xcode project
         run: xcodegen
 
@@ -120,6 +116,10 @@ jobs:
               echo "<img src=\"https://github.com/${GITHUB_REPOSITORY}/blob/ci-screenshots/$f?raw=true\" width=\"300\">"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Storage tests (SwiftData, in-memory)
+        working-directory: Packages/Storage
+        run: swift test
 
       - name: Upload simulator app
         uses: actions/upload-artifact@v4

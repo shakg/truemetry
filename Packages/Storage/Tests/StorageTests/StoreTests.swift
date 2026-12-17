@@ -27,7 +27,9 @@ import MeasureCore
     }
 
     @Test func measurementKeepsPointsSourceAndManualOverride() throws {
-        let ctx = try Store.container(inMemory: true).mainContext
+        // Keep the container alive: a context whose container is freed crashes.
+        let container = try Store.container(inMemory: true)
+        let ctx = container.mainContext
         let r = MeasurementResult(kind: .distance, value: 0.8, error: 0.02, source: .lidar)
         let m = SavedMeasurement(result: r, points: [Vec3(0, 0, 0), Vec3(0.8, 0, 0)], label: "Frame")
         ctx.insert(m)
@@ -40,7 +42,9 @@ import MeasureCore
     }
 
     @Test func softDeleteAndPurge() throws {
-        let ctx = try Store.container(inMemory: true).mainContext
+        // Keep the container alive: a context whose container is freed crashes.
+        let container = try Store.container(inMemory: true)
+        let ctx = container.mainContext
         let a = try Store.addProject(named: "A", in: ctx)
         let b = try Store.addProject(named: "B", in: ctx)
         #expect(b.sortIndex == a.sortIndex + 1)
