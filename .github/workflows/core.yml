@@ -1,0 +1,26 @@
+name: Core
+
+# MeasureCore tests on Linux: Linux minutes bill at 1x, macOS at 10x.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measurecore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: MeasureCore tests
+        working-directory: Packages/MeasureCore
+        run: swift test

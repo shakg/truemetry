@@ -1,9 +1,16 @@
-name: CI
+name: iOS build
 
+# macOS minutes bill at 10x, so this runs only on PRs that touch app code,
+# or by hand (Actions > iOS build > Run workflow). MeasureCore-only changes
+# are covered by core.yml on Linux.
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths:
+      - 'App/**'
+      - 'Packages/**'
+      - '!Packages/MeasureCore/**'
+      - 'project.yml'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +23,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -25,10 +32,6 @@ jobs:
           xcodebuild -version
           swift --version
           brew install xcodegen
-
-      - name: MeasureCore tests
-        working-directory: Packages/MeasureCore
-        run: swift test
 
       - name: Generate Xcode project
         run: xcodegen
