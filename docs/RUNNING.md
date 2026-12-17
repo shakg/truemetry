@@ -10,7 +10,7 @@
 ```sh
 git clone https://github.com/shakg/truemetry.git
 cd truemetry
-xcodegen                      # creates Truemetry.xcodeproj (run again after changing project.yml)
+xcodegen                      # creates Truemetry.xcodeproj (run again after pulling: new or removed files and project.yml changes only reach Xcode this way)
 open Truemetry.xcodeproj
 ```
 
