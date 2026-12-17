@@ -5,11 +5,21 @@ import SwiftData
 import SwiftUI
 import Storage
 
+/// How the camera was left.
+enum CaptureExit {
+    /// Close with nothing saved: back to wherever the camera was opened from.
+    case cancel
+    /// Done after saving photos: show the project.
+    case finish
+    /// Open this capture in the editor.
+    case open(Capture)
+}
+
 /// Flow 2: live AR view with plane grid, tracking hints and the shutter. On devices
 /// without ARKit (the Simulator) it offers a sample capture instead.
 struct CaptureView: View {
     let project: Project
-    var onDone: (Capture?) -> Void
+    var onDone: (CaptureExit) -> Void
 
     private let tier = TierDetector.current()
 
@@ -28,7 +38,7 @@ struct CaptureView: View {
 /// camera feed flickering and going black right after opening.
 private struct LiveCaptureView: View {
     let project: Project
-    var onDone: (Capture?) -> Void
+    var onDone: (CaptureExit) -> Void
     @State private var controller: CaptureController?
 
     var body: some View {
@@ -53,11 +63,12 @@ enum LiveTool: String, CaseIterable, Identifiable {
 }
 
 /// Flow 2: live measuring over the AR view. Pick a tool, aim the centre, tap + for each
-/// point. Close discards; Save keeps the photo with every live measurement and stays here.
+/// point. Save keeps the photo with every live measurement and stays here. Close (Done once a
+/// photo is saved) returns to the project.
 private struct LiveCaptureScreen: View {
     let controller: CaptureController
     let project: Project
-    var onDone: (Capture?) -> Void
+    var onDone: (CaptureExit) -> Void
 
     @Environment(\.modelContext) private var context
     @State private var tool: LiveTool = .distance
@@ -140,7 +151,17 @@ private struct LiveCaptureScreen: View {
 
     private var topBar: some View {
         HStack(alignment: .top) {
-            roundButton("xmark", label: "Close") { onDone(nil) }
+            if saved.isEmpty {
+                roundButton("xmark", label: "Close") { onDone(.cancel) }
+            } else {
+                // After a save, leaving is finishing, not cancelling: back to the project.
+                Button("Done") { onDone(.finish) }
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 48, minHeight: 48)
+                    .padding(.horizontal, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
             Spacer()
             if let text = hintText {
                 Text(text)
@@ -161,7 +182,7 @@ private struct LiveCaptureScreen: View {
         .overlay(alignment: .top) {
             if savedToast, let last = saved.last {
                 Button {
-                    onDone(last)
+                    onDone(.open(last))
                 } label: {
                     let n = last.measurements?.count ?? 0
                     Label("Saved with \(n) \(n == 1 ? "measurement" : "measurements") · Open", systemImage: "checkmark.circle.fill")
@@ -225,7 +246,7 @@ private struct LiveCaptureScreen: View {
     /// Thumbnail of the last photo saved here; opens it in the editor.
     @ViewBuilder private var lastSaved: some View {
         if let last = saved.last {
-            Button { onDone(last) } label: {
+            Button { onDone(.open(last)) } label: {
                 Thumbnail(data: last.thumbnail)
                     .frame(width: 56, height: 56)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -404,7 +425,7 @@ private struct ARViewContainer: UIViewRepresentable {
 
 private struct UnsupportedCaptureView: View {
     let project: Project
-    var onDone: (Capture?) -> Void
+    var onDone: (CaptureExit) -> Void
     @Environment(\.modelContext) private var context
 
     var body: some View {
@@ -419,7 +440,7 @@ private struct UnsupportedCaptureView: View {
                 Button("Add sample capture (Surface)") { add(withDepth: false) }
             }
             .toolbar {
-                Button("Close") { onDone(nil) }
+                Button("Close") { onDone(.cancel) }
             }
         }
     }
@@ -427,6 +448,6 @@ private struct UnsupportedCaptureView: View {
     private func add(withDepth: Bool) {
         let capture = try? SampleData.addCapture(to: project, withDepth: withDepth, in: context).0
         try? context.save()
-        onDone(capture)
+        onDone(capture.map(CaptureExit.open) ?? .cancel)
     }
 }
