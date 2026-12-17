@@ -18,7 +18,9 @@ iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD
 - Simulator build: `xcodebuild -scheme Truemetry -destination 'platform=iOS Simulator,name=iPhone 17' build`
 
 ## CI
-- `.github/workflows/ci.yml` runs on macOS: MeasureCore tests, device build, simulator build,
+- `.github/workflows/core.yml` runs MeasureCore tests on Linux for every PR and push to main.
+- `.github/workflows/ci.yml` runs on macOS (10x minutes) only for PRs touching App/, Packages/ other than
+  MeasureCore, project.yml or itself, or by manual dispatch: device build, simulator build,
   then launches the app in a simulator and uploads screenshots as the `screenshots` artifact
   and publishes them to the `ci-screenshots` branch under `<branch>/`.
 
