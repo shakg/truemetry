@@ -43,19 +43,7 @@ struct ProjectsView: View {
         }
         .searchable(text: $search, prompt: "Projects and labels")
         .navigationTitle("Projects")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Button("Recently Deleted", systemImage: "trash") { showDeleted = true }
-                    Button("Settings", systemImage: "gear") { showSettings = true }
-                } label: {
-                    Image(systemName: "ellipsis.circle").accessibilityLabel("More")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New project", systemImage: "folder.badge.plus") { naming = .create }
-            }
-        }
+        .toolbar { toolbarContent }
         .safeAreaInset(edge: .bottom) {
             Button {
                 if let p = try? Store.currentProject(in: context) { onCapture(p) }
@@ -79,6 +67,20 @@ struct ProjectsView: View {
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showDeleted) { RecentlyDeletedView() }
+    }
+
+    @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Button("Recently Deleted", systemImage: "trash") { showDeleted = true }
+                Button("Settings", systemImage: "gear") { showSettings = true }
+            } label: {
+                Image(systemName: "ellipsis.circle").accessibilityLabel("More")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("New project", systemImage: "folder.badge.plus") { naming = .create }
+        }
     }
 
     private var filtered: [Project] {
