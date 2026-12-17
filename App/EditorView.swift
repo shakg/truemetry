@@ -81,6 +81,8 @@ struct EditorView: View {
         /// Screen points per display pixel.
         var scale: CGFloat
         var displaySize: Vec2
+        /// Visible canvas.
+        var bounds: CGRect
 
         func screen(_ d: Vec2) -> CGPoint { CGPoint(x: origin.x + d.x * scale, y: origin.y + d.y * scale) }
         func display(_ p: CGPoint) -> Vec2 { Vec2((p.x - origin.x) / scale, (p.y - origin.y) / scale) }
@@ -92,7 +94,7 @@ struct EditorView: View {
         let s = fit * zoom
         let origin = CGPoint(x: size.width / 2 - ds.x * s / 2 + offset.width,
                              y: size.height / 2 - ds.y * s / 2 + offset.height)
-        return Frame(origin: origin, scale: s, displaySize: ds)
+        return Frame(origin: origin, scale: s, displaySize: ds, bounds: CGRect(origin: .zero, size: size))
     }
 
     private func screen(_ world: Vec3, _ f: Frame) -> CGPoint? {
@@ -230,27 +232,40 @@ struct EditorView: View {
                world.indices.contains(index) {
                 world[index] = c.point.world
             }
+            let handles = world.compactMap { screen($0, f) }
+            if m.kind == .height, world.count == 2 {
+                // Show what is measured: the vertical rise above the first point, plus a
+                // dashed guide to the second point.
+                let top = Vec3(world[0].x, world[1].y, world[0].z)
+                if let a = screen(top, f), let b = screen(world[1], f) {
+                    var guide = Path()
+                    guide.addLines([a, b])
+                    ctx.stroke(guide, with: .color(Palette.color(m.colorIndex).opacity(0.8)),
+                               style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                }
+                world[1] = top
+            }
             let pts = world.compactMap { screen($0, f) }
             guard pts.count == world.count, !pts.isEmpty else { continue }
             let selected = m.id == model.selectedID
             let color = Palette.color(m.colorIndex)
             let width = Palette.lineWidth(m.lineWidthIndex) * (selected ? 1.4 : 1)
             drawShape(in: &ctx, kind: m.kind, pts: pts, color: color, width: width, dashed: false)
-            for p in pts {
+            for p in handles {
                 let r: CGFloat = selected ? 9 : 4
                 let dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
                 ctx.fill(dot, with: .color(selected ? .white : color))
                 if selected { ctx.stroke(dot, with: .color(color), lineWidth: 3) }
             }
             let text = "\(ValueText.text(m.shown, unit: unit)) · \(sourceTitle(m.shown.source))"
-            label(in: &ctx, text: m.label.isEmpty ? text : "\(m.label): \(text)", at: labelPoint(m.kind, pts), color: color)
+            label(in: &ctx, text: text, at: labelPoint(m.kind, pts), color: color, bounds: f.bounds)
         }
         for note in model.capture.notes ?? [] {
             guard let w = note.point, let p = screen(w, f) else { continue }
             let pin = Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
             ctx.fill(pin, with: .color(.white))
             ctx.stroke(pin, with: .color(.black), lineWidth: 2)
-            label(in: &ctx, text: note.text, at: CGPoint(x: p.x, y: p.y - 18), color: .white)
+            label(in: &ctx, text: note.text, at: CGPoint(x: p.x, y: p.y - 18), color: .white, bounds: f.bounds)
         }
         let draft = model.draft.compactMap { screen($0.point.world, f) }
         if !draft.isEmpty, let kind = model.tool.kind {
@@ -285,13 +300,19 @@ struct EditorView: View {
             return CGPoint(x: pts.map(\.x).reduce(0, +) / n, y: pts.map(\.y).reduce(0, +) / n)
         default:
             let i = max(0, pts.count / 2 - 1)
-            return pts.count >= 2 ? mid(pts[i], pts[i + 1]) : pts[0]
+            // Sit just above the line so it stays visible.
+            let m = pts.count >= 2 ? mid(pts[i], pts[i + 1]) : pts[0]
+            return CGPoint(x: m.x, y: m.y - 18)
         }
     }
 
-    private func label(in ctx: inout GraphicsContext, text: String, at p: CGPoint, color: Color) {
+    private func label(in ctx: inout GraphicsContext, text: String, at point: CGPoint, color: Color, bounds: CGRect) {
         let t = ctx.resolve(Text(text).font(.caption.weight(.semibold)).foregroundStyle(.white))
         let s = t.measure(in: CGSize(width: 320, height: 60))
+        // Keep the whole label on screen.
+        let hw = s.width / 2 + 10, hh = s.height / 2 + 6
+        let p = CGPoint(x: min(max(point.x, bounds.minX + hw), max(bounds.minX + hw, bounds.maxX - hw)),
+                        y: min(max(point.y, bounds.minY + hh), max(bounds.minY + hh, bounds.maxY - hh)))
         let rect = CGRect(x: p.x - s.width / 2 - 8, y: p.y - s.height / 2 - 4, width: s.width + 16, height: s.height + 8)
         ctx.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(.black.opacity(0.7)))
         ctx.stroke(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(color), lineWidth: 1.5)
