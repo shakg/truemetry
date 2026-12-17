@@ -46,10 +46,13 @@ private struct LiveCaptureView: View {
 
 /// Tools offered over the camera. Each stays selected until another is picked.
 enum LiveTool: String, CaseIterable, Identifiable {
-    case distance, polyline, height, area, angle, circle
+    case distance, polyline, height, area, angle, circle, level
 
     var id: String { rawValue }
-    var kind: MeasurementKind { MeasurementKind(rawValue: rawValue) ?? .distance }
+    /// Nil for the spirit level, which reads the surface instead of placing points.
+    var kind: MeasurementKind? { MeasurementKind(rawValue: rawValue) }
+    var title: String { kind?.title ?? "Level" }
+    var symbol: String { kind?.symbol ?? "level" }
 }
 
 /// Flow 2: live measuring over the AR view. Pick a tool, aim the centre, tap + for each
@@ -76,22 +79,27 @@ private struct LiveCaptureScreen: View {
         ZStack {
             ARViewContainer(arView: controller.arView).ignoresSafeArea()
             LiveOverlay(controller: controller, unit: unit).ignoresSafeArea()
+            if tool == .level { LevelArrow(state: levelState).ignoresSafeArea() }
             if controller.tier == .precision { RangeRing(range: controller.depthRange).offset(y: 70) }
             VStack(spacing: 12) {
                 topBar
                 Spacer()
-                if controller.canFinishLive { finishBar }
+                if tool == .level {
+                    LevelPanel(state: levelState, unit: unit)
+                } else if controller.canFinishLive {
+                    finishBar
+                }
                 LiveToolPicker(tool: $tool)
                 controls
             }
             .padding()
         }
         .onAppear {
-            controller.tool = tool.kind
+            applyTool()
             controller.start()
         }
         .onDisappear { controller.pause() }
-        .onChange(of: tool) { controller.tool = tool.kind }
+        .onChange(of: tool) { applyTool() }
         .sensoryFeedback(.impact, trigger: shutterTick)
         .sensoryFeedback(.selection, trigger: pointTick)
         .sensoryFeedback(.selection, trigger: controller.reticleSnapped) { _, snapped in snapped }
@@ -108,12 +116,23 @@ private struct LiveCaptureScreen: View {
         }
     }
 
+    private var levelState: LevelState {
+        LevelState(reticle: controller.reticle, hasDepth: controller.tier == .precision,
+                   project: { controller.project($0) })
+    }
+
+    private func applyTool() {
+        controller.levelMode = tool == .level
+        if let kind = tool.kind { controller.tool = kind }
+    }
+
     // MARK: Hints
 
     /// Tracking problems first, then the coach step, then what to do with the tool.
     private var hintText: String? {
         if let f = controller.failure { return f }
         if let t = controller.trackingMessage { return t }
+        if tool == .level { return nil }  // the level panel says what to do
         if let n = controller.liveNotice { return "Can't measure this. \(n)" }
         if controller.reticle == nil {
             if !controller.hasFloor && controller.tier == .surface { return "Point at the floor and sweep slowly" }
@@ -133,6 +152,7 @@ private struct LiveCaptureScreen: View {
             return ["Aim at the end of one side", "Aim at the corner", "Aim at the end of the other side"][min(n, 2)]
         case .circle: return ["Aim at the edge of the circle", "Aim at a second point on the edge",
                               "Aim at a third point on the edge"][min(n, 2)]
+        case .level: return ""
         }
     }
 
@@ -200,9 +220,9 @@ private struct LiveCaptureScreen: View {
                     Circle().fill(.white).frame(width: 64, height: 64)
                     Image(systemName: "plus").font(.title.weight(.bold)).foregroundStyle(.black)
                 }
-                .opacity(controller.reticle == nil ? 0.4 : 1)
+                .opacity(controller.reticle == nil || tool == .level ? 0.4 : 1)
             }
-            .disabled(controller.reticle == nil)
+            .disabled(controller.reticle == nil || tool == .level)
             .accessibilityLabel(controller.livePending.isEmpty ? "Add start point" : "Add point")
             Spacer()
             Button(action: save) {
@@ -296,15 +316,15 @@ private struct LiveToolPicker: View {
                         tool = t
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: t.kind.symbol).font(.system(size: 17, weight: .semibold))
-                            Text(t.kind.title).font(.caption2.weight(.medium))
+                            Image(systemName: t.symbol).font(.system(size: 17, weight: .semibold))
+                            Text(t.title).font(.caption2.weight(.medium))
                         }
                         .frame(minWidth: 54, minHeight: 46)
                         .foregroundStyle(tool == t ? .black : .white)
                         .background(tool == t ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(t.kind.title)
+                    .accessibilityLabel(t.title)
                     .accessibilityAddTraits(tool == t ? .isSelected : [])
                 }
             }
