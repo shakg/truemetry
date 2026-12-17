@@ -1,41 +1,61 @@
 import MeasureCore
 import SwiftUI
 
-/// Spirit level for the surface under the reticle: bubble, angle off level or plumb,
-/// slope and ±. Draws over the AR view; `project` maps world points to view points.
-struct LevelOverlay: View {
+/// Spirit level (MEA-8) for the surface under the reticle. `LevelArrow` draws over the
+/// AR view; `LevelPanel` sits above the tool picker. `project` maps world points to view
+/// points of the AR view.
+struct LevelState {
     let reticle: ResolvedPoint?
-    var unit: LengthUnit
+    /// False on devices without LiDAR: there the reticle sits on ARKit planes, which are
+    /// always level or plumb, so a tilt reading would always say 0.
+    var hasDepth: Bool
     var project: @MainActor (Vec3) -> CGPoint?
+
+    var reading: LevelReading? { reticle.flatMap { LevelReading($0) } }
+    var needsDepth: Bool { !hasDepth }
+
+    /// Uphill direction on screen (unit vector), for horizontal surfaces off level.
+    @MainActor func uphillOnScreen(_ r: LevelReading) -> CGVector? {
+        guard r.orientation == .horizontal, !r.isLevel, let up = r.uphill, let p = reticle?.world,
+              let a = project(p), let b = project(p + up * 0.1) else { return nil }
+        let dx = b.x - a.x, dy = b.y - a.y, len = (dx * dx + dy * dy).squareRoot()
+        guard len > 1 else { return nil }
+        return CGVector(dx: dx / len, dy: dy / len)
+    }
+}
+
+/// Arrow from the reticle toward the high side of a sloped surface.
+struct LevelArrow: View {
+    let state: LevelState
+
+    var body: some View {
+        GeometryReader { geo in
+            if !state.needsDepth, let r = state.reading, let d = state.uphillOnScreen(r) {
+                Image(systemName: "arrow.up")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.yellow)
+                    .shadow(color: .black.opacity(0.5), radius: 2)
+                    .rotationEffect(.radians(atan2(d.dx, -d.dy)))
+                    .position(x: geo.size.width / 2 + d.dx * 44, y: geo.size.height / 2 + d.dy * 44)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Bubble, angle off level or plumb, slope and ±.
+struct LevelPanel: View {
+    let state: LevelState
+    var unit: LengthUnit
 
     /// Deviation at which the bubble reaches the rim.
     private static let fullScale = 5 * Double.pi / 180
 
-    private var reading: LevelReading? { reticle.flatMap { LevelReading($0) } }
-
     var body: some View {
-        GeometryReader { geo in
-            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            ZStack {
-                if let r = reading, let dir = screenDirection(r, at: center) {
-                    UphillArrow(direction: dir).position(center)
-                }
-                VStack {
-                    Spacer()
-                    panel(reading, center: center)
-                        .padding(.bottom, 120)
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .allowsHitTesting(false)
-        .sensoryFeedback(.success, trigger: reading?.isLevel == true) { _, new in new }
-    }
-
-    @ViewBuilder private func panel(_ r: LevelReading?, center: CGPoint) -> some View {
+        let r = state.needsDepth ? nil : state.reading
         HStack(spacing: 16) {
-            Bubble(offset: r.map { bubbleOffset($0, at: center) } ?? .zero, isLevel: r?.isLevel ?? false,
-                   active: r != nil)
+            Bubble(offset: r.map(bubbleOffset) ?? .zero, isLevel: r?.isLevel ?? false, active: r != nil)
             VStack(alignment: .leading, spacing: 2) {
                 if let r {
                     Text(UnitFormatter.angle(r.deviation))
@@ -44,16 +64,22 @@ struct LevelOverlay: View {
                     Text("\(slopeText(r)) · ± \(UnitFormatter.angle(r.error)) · \(r.source.title)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.75))
+                } else if state.needsDepth {
+                    Text("Needs LiDAR").font(.subheadline.weight(.medium))
+                    Text("This iPhone only finds surfaces that are already level or upright, so it can't measure tilt.")
+                        .font(.caption).foregroundStyle(.white.opacity(0.75))
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Point at a flat surface").font(.subheadline.weight(.medium))
                     Text("Floor, table, shelf or wall").font(.caption).foregroundStyle(.white.opacity(0.75))
                 }
             }
-            .frame(minWidth: 150, alignment: .leading)
+            .frame(maxWidth: 240, alignment: .leading)
         }
         .foregroundStyle(.white)
         .padding(14)
         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 18))
+        .sensoryFeedback(.success, trigger: r?.isLevel == true) { _, new in new }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
     }
@@ -76,22 +102,13 @@ struct LevelOverlay: View {
         }
     }
 
-    /// Uphill direction on screen (unit vector), for horizontal surfaces off level.
-    private func screenDirection(_ r: LevelReading, at center: CGPoint) -> CGVector? {
-        guard r.orientation == .horizontal, !r.isLevel, let up = r.uphill, let p = reticle?.world,
-              let a = project(p), let b = project(p + up * 0.1) else { return nil }
-        let dx = b.x - a.x, dy = b.y - a.y, len = (dx * dx + dy * dy).squareRoot()
-        guard len > 1 else { return nil }
-        return CGVector(dx: dx / len, dy: dy / len)
-    }
-
     /// Bubble offset in the unit disc: it floats to the high side (horizontal surfaces),
     /// or up when a wall's top leans away and down when it leans toward you.
-    private func bubbleOffset(_ r: LevelReading, at center: CGPoint) -> CGVector {
+    private func bubbleOffset(_ r: LevelReading) -> CGVector {
         let m = min(1, r.deviation / Self.fullScale)
         switch r.orientation {
         case .horizontal:
-            guard let d = screenDirection(r, at: center) else { return .zero }
+            guard let d = state.uphillOnScreen(r) else { return .zero }
             return CGVector(dx: d.dx * m, dy: d.dy * m)
         case .vertical:
             guard let away = r.topLeansAway else { return .zero }
@@ -122,20 +139,5 @@ private struct Bubble: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-    }
-}
-
-/// Arrow from the reticle toward the high side of a sloped surface.
-private struct UphillArrow: View {
-    let direction: CGVector
-
-    var body: some View {
-        Image(systemName: "arrow.up")
-            .font(.title2.weight(.bold))
-            .foregroundStyle(.yellow)
-            .shadow(color: .black.opacity(0.5), radius: 2)
-            .rotationEffect(.radians(atan2(direction.dx, -direction.dy)))
-            .offset(x: direction.dx * 44, y: direction.dy * 44)
-            .accessibilityHidden(true)
     }
 }
