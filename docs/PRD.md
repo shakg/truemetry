@@ -171,7 +171,7 @@ All items are required for launch unless marked (P1), which ships only if M3 has
 - MEA-5: Points that can’t be resolved are refused with a reason, never guessed.
 - MEA-6: Manual override: user types a tape-measured value; it is shown as “Manual” and kept in exports.
 - MEA-7: Units: mm, cm, m, in, ft-in with fractions (1/16); default from device locale.
-- MEA-8: Spirit level in the live AR view: for the surface under the reticle, the angle off level (floors, tables, shelves) or off plumb (walls, doors), slope (mm/m or in/ft), ± and source, a bubble, and an arrow to the high side. Not saved as a measurement.
+- MEA-8: Spirit level tool in the live AR view (LiDAR only: ARKit planes are always level or plumb, so the tilt comes from a plane fit to depth): for the surface under the reticle, the angle off level (floors, tables, shelves) or off plumb (walls, doors), slope (mm/m or in/ft), ± and source, a bubble, and an arrow to the high side. Not saved as a measurement.
 
 **Annotate (ANN)**
 

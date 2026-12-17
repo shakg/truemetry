@@ -61,6 +61,8 @@ Device test checklist:
 - Surface mode (e.g. iPhone 16e): sweep the floor, then a wall; shutter is enabled once tracking is normal.
 - LiDAR (Pro models): the centre ring shows distance, green at 0.5 to 3 m.
 - Live: aim the reticle, tap + twice for a distance; it is saved with the next photo.
+- Level (LiDAR): pick Level, aim at a table, then tilt a board or book; the angle, slope and high-side arrow
+  follow it, and the bubble turns green within ±. Walls read off plumb. Non-LiDAR phones show "Needs LiDAR".
 - Editor: values show Surface or LiDAR and ±; "Can't measure here" explains refusals.
 - Type a steel-tape value under Tape value on distances, then Export > Accuracy log for `docs/accuracy/`.
 

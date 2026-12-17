@@ -56,6 +56,17 @@ public final class CaptureController: NSObject {
     @ObservationIgnored private var isRunning = false
     /// Snap radius around existing live points, in screen points.
     @ObservationIgnored public var snapRadius: CGFloat = 22
+    /// Spirit level (MEA-8): no snapping, and on LiDAR the reticle normal comes from a
+    /// plane fit to the depth map, since ARKit's own planes are always level or plumb.
+    @ObservationIgnored public var levelMode = false {
+        didSet { if levelMode { livePending = [] } }
+    }
+    /// Wider window than tapping uses: more samples give a steadier normal.
+    @ObservationIgnored private let levelDepthTester: DepthHitTester = {
+        var t = DepthHitTester()
+        t.windowRadius = 10
+        return t
+    }()
 
     @ObservationIgnored private var planeEntities: [UUID: AnchorEntity] = [:]
     @ObservationIgnored private var planeIsHorizontal: [UUID: Bool] = [:]
@@ -203,6 +214,13 @@ public final class CaptureController: NSObject {
         if n.dot(camPos - world) < 0 { n = -n }
         let d = (world - camPos).norm
         let sigma = ErrorModel.forSource(source).sigma(cameraDistance: d)
+        if levelMode {
+            reticle = ResolvedPoint(world: world, source: source, sigma: sigma, cameraDistance: d,
+                                    normal: tier == .precision ? depthNormal(frame) : n)
+            reticleSnapped = false
+            reticleRefusal = nil
+            return
+        }
         let hitPoint = ResolvedPoint(world: world, source: source, sigma: sigma, cameraDistance: d, normal: n)
         // Surface angles need the surface under the reticle, so they never snap to points.
         if tool != .surfaceAngle, let snap = snapTarget(center: center) {
@@ -213,6 +231,18 @@ public final class CaptureController: NSObject {
             reticleSnapped = false
         }
         reticleRefusal = nil
+    }
+
+    /// Normal of the surface at the image centre from a plane fit to LiDAR depth, facing
+    /// the camera; nil when depth is missing or not flat there.
+    private func depthNormal(_ frame: ARFrame) -> Vec3? {
+        guard let depth = RawFrame.depth(of: frame), !depth.depth.isEmpty else { return nil }
+        let size = Vec2(Double(frame.camera.imageResolution.width), Double(frame.camera.imageResolution.height))
+        guard let camera = CameraModel(intrinsics: CameraIntrinsics(matrix: Matrix3(frame.camera.intrinsics), imageSize: size),
+                                       cameraToWorld: Matrix4(frame.camera.transform)),
+              case .success(let hit) = levelDepthTester.hit(pixel: size / 2, camera: camera, depth: depth)
+        else { return nil }
+        return hit.normal
     }
 
     /// Takes a high-resolution frame and builds a capture bundle (CAP-3). Heavy encoding
