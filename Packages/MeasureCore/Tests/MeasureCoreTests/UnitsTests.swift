@@ -37,3 +37,34 @@ import Testing
         #expect(LengthUnit.default(for: Locale(identifier: "tr_TR")) == .centimetres)
     }
 }
+
+@Suite struct UnitParserTests {
+    @Test func metric() {
+        #expect(UnitParser.length("123", unit: .millimetres) == 0.123)
+        #expect(UnitParser.length("80,5 cm", unit: .centimetres) == 0.805)
+        #expect(UnitParser.length(" 1.25 ", unit: .metres) == 1.25)
+        #expect(UnitParser.length("abc", unit: .metres) == nil)
+        #expect(UnitParser.length("-1", unit: .metres) == nil)
+        #expect(UnitParser.length("", unit: .centimetres) == nil)
+    }
+
+    @Test func imperial() {
+        let inch = 0.0254
+        #expect(UnitParser.length("3 1/2", unit: .inches) == 3.5 * inch)
+        #expect(UnitParser.length("1/4\"", unit: .inches) == 0.25 * inch)
+        #expect(UnitParser.length("5' 3 1/2\"", unit: .feetInches) == (60 + 3.5) * inch)
+        #expect(UnitParser.length("5'", unit: .feetInches) == 60 * inch)
+        #expect(UnitParser.length("2", unit: .feetInches) == 24 * inch)
+        #expect(UnitParser.length("5' x", unit: .feetInches) == nil)
+        #expect(UnitParser.length("1/0", unit: .inches) == nil)
+    }
+
+    @Test func roundTripsFormatter() {
+        for unit in LengthUnit.allCases {
+            let text = UnitFormatter.length(1.2345, unit: unit)
+            let back = UnitParser.length(text, unit: unit)
+            #expect(back != nil)
+            #expect(abs((back ?? 0) - 1.2345) < 0.001)
+        }
+    }
+}

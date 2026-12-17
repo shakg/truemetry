@@ -7,3 +7,4 @@ DerivedData/
 .swiftpm/
 xcuserdata/
 App/Info.plist
+App/Truemetry.entitlements

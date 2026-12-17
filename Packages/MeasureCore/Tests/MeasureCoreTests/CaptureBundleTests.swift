@@ -96,8 +96,37 @@ import Testing
         let data = try CaptureBundleCodec.encoder().encode(sampleBundle(withDepth: false).meta)
         let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(Set(obj.keys) == ["schemaVersion", "id", "deviceModel", "tier", "createdAt", "imageSize",
-                                  "intrinsics", "cameraTransform", "trackingState"])
+                                  "intrinsics", "cameraTransform", "trackingState", "displayRotation"])
         #expect(obj["createdAt"] as? String == "2026-12-11T14:40:00Z")
+    }
+
+    @Test func displayRotationDefaultsToZeroAndIsValidated() throws {
+        var obj = try #require(try JSONSerialization.jsonObject(
+            with: CaptureBundleCodec.encoder().encode(sampleBundle(withDepth: false).meta)) as? [String: Any])
+        obj.removeValue(forKey: "displayRotation")
+        let old = try CaptureBundleCodec.decoder().decode(CaptureMeta.self, from: JSONSerialization.data(withJSONObject: obj))
+        #expect(old.displayRotation == 0)
+        obj["displayRotation"] = 5
+        #expect(throws: DecodingError.self) {
+            try CaptureBundleCodec.decoder().decode(CaptureMeta.self, from: JSONSerialization.data(withJSONObject: obj))
+        }
+    }
+
+    @Test func inMemoryFilesRoundTrip() throws {
+        let b = sampleBundle(withDepth: true)
+        let files = try CaptureBundleCodec.files(of: b)
+        #expect(Set(files.keys) == ["meta.json", "planes.json", "depth.f16", "confidence.u8", "photo.heic"])
+        let r = try CaptureBundleCodec.decode(files: files)
+        #expect(r.planes == b.planes)
+        #expect(r.photo == b.photo)
+        #expect(r.depth?.confidence == b.depth?.confidence)
+
+        // Photo may still be syncing: decode without it.
+        var noPhoto = files
+        noPhoto["photo.heic"] = nil
+        #expect(try CaptureBundleCodec.decode(files: noPhoto).photo == nil)
+        noPhoto["planes.json"] = nil
+        #expect(throws: CaptureBundleError.missingFile("planes.json")) { try CaptureBundleCodec.decode(files: noPhoto) }
     }
 
     @Test func readErrors() throws {

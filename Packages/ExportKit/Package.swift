@@ -8,5 +8,6 @@ let package = Package(
     dependencies: [.package(path: "../MeasureCore")],
     targets: [
         .target(name: "ExportKit", dependencies: ["MeasureCore"]),
+        .testTarget(name: "ExportKitTests", dependencies: ["ExportKit"]),
     ]
 )

@@ -37,15 +37,24 @@ targets:
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities: [arm64]
         NSCameraUsageDescription: Truemetry uses the camera to measure in AR.
+        NSPhotoLibraryUsageDescription: Truemetry uses a photo you pick as the logo on PDF reports.
+        UIBackgroundModes: [remote-notification]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: App/Truemetry.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.app.truemetry.Truemetry]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.truemetry.Truemetry
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_PREVIEWS: YES
-    scheme: {}
+    scheme:
+      storeKitConfiguration: App/Truemetry.storekit
