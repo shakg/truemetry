@@ -8,9 +8,9 @@ struct ProjectsView: View {
     var onCapture: (Project) -> Void
 
     @Environment(\.modelContext) private var context
-    @Query(filter: #Predicate<Project> { $0.deletedAt == nil },
-           sort: [SortDescriptor(\Project.sortIndex), SortDescriptor(\Project.createdAt)])
-    private var projects: [Project]
+    private static let live: Predicate<Project> = #Predicate { $0.deletedAt == nil }
+    private static let order: [SortDescriptor<Project>] = [SortDescriptor(\.sortIndex), SortDescriptor(\.createdAt)]
+    @Query(filter: live, sort: order) private var projects: [Project]
     @State private var search = ""
     @State private var naming: NameRequest?
     @State private var showSettings = false
@@ -185,9 +185,11 @@ extension View {
 /// PRJ-3: deleted projects and captures stay here for 30 days.
 struct RecentlyDeletedView: View {
     @Environment(\.dismiss) private var dismiss
-    @Query(filter: #Predicate<Project> { $0.deletedAt != nil }, sort: \Project.deletedAt, order: .reverse)
+    private static let deletedProjects: Predicate<Project> = #Predicate { $0.deletedAt != nil }
+    private static let deletedCaptures: Predicate<Capture> = #Predicate { $0.deletedAt != nil }
+    @Query(filter: deletedProjects, sort: [SortDescriptor<Project>(\.deletedAt, order: .reverse)])
     private var projects: [Project]
-    @Query(filter: #Predicate<Capture> { $0.deletedAt != nil }, sort: \Capture.deletedAt, order: .reverse)
+    @Query(filter: deletedCaptures, sort: [SortDescriptor<Capture>(\.deletedAt, order: .reverse)])
     private var captures: [Capture]
 
     var body: some View {
