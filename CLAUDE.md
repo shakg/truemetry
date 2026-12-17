@@ -1,5 +1,5 @@
 # Truemetry
-iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD.md before larger changes.
+iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD.md before larger changes; docs/RUNNING.md has local run steps.
 
 ## Rules
 - Swift 6, strict concurrency, SwiftUI, iOS 18.0+. No third-party dependencies without asking.
