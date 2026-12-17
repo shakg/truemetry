@@ -29,8 +29,10 @@ public struct PointResolver: Sendable {
         let ray = camera.ray(throughPixel: pixel)
         if let h = SurfaceHitTester.hit(ray, planes: planes, margin: surfaceMargin) {
             let sigma = surfaceModel.sigma(cameraDistance: h.distance)
+            // Saved anchors keep ARKit's +y normal; turn it toward the camera.
+            let n = h.normal.dot(camera.position - h.point) < 0 ? -h.normal : h.normal
             return .success(ResolvedPoint(world: h.point, source: .surface, sigma: sigma,
-                                          cameraDistance: h.distance, normal: h.normal, planeID: h.planeID))
+                                          cameraDistance: h.distance, normal: n, planeID: h.planeID))
         }
         return .failure(depth == nil ? .noSurface : .noDepth)
     }

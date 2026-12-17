@@ -20,7 +20,7 @@ enum PhotoLoader {
 }
 
 enum EditorTool: String, CaseIterable, Identifiable {
-    case distance, polyline, height, area, angle, note
+    case distance, polyline, height, area, angle, surfaceAngle, note
 
     var id: String { rawValue }
     var kind: MeasurementKind? { MeasurementKind(rawValue: rawValue) }
@@ -31,7 +31,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
     /// Points after which the measurement completes by itself; nil means the user taps Done.
     var autoCompleteCount: Int? {
         switch self {
-        case .distance, .height: 2
+        case .distance, .height, .surfaceAngle: 2
         case .angle: 3
         case .note: 1
         case .polyline, .area: nil
@@ -104,8 +104,13 @@ final class EditorModel {
     }
 
     /// Resolves a sensor pixel with snapping. `radius` is the snap radius in sensor pixels.
-    func resolve(sensorPixel: Vec2, radius: Double, excluding: (UUID, Int)? = nil) -> Result<SnappedPoint, RefusalReason> {
+    func resolve(sensorPixel: Vec2, radius: Double, excluding: (UUID, Int)? = nil,
+                 kind: MeasurementKind? = nil) -> Result<SnappedPoint, RefusalReason> {
         guard var s = snapper else { return .failure(.noSurface) }
+        // Surface angles need each surface's orientation, so no snapping to points or edges.
+        if (kind ?? tool.kind) == .surfaceAngle {
+            return s.resolver.resolve(pixel: sensorPixel).map { SnappedPoint(point: $0, kind: .none) }
+        }
         s.radius = radius
         return s.resolve(pixel: sensorPixel, existing: existingPoints(excluding: excluding))
     }

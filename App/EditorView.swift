@@ -189,7 +189,8 @@ struct EditorView: View {
 
     private func updatePointDrag(_ location: CGPoint, _ f: Frame) {
         guard case .point(let id, let index, _, let old) = gesture, let px = sensor(location, f) else { return }
-        let result = model.resolve(sensorPixel: px, radius: Double(hitRadius / f.scale), excluding: (id, index))
+        let kind = model.measurements.first { $0.id == id }?.kind ?? .distance
+        let result = model.resolve(sensorPixel: px, radius: Double(hitRadius / f.scale), excluding: (id, index), kind: kind)
         let candidate = try? result.get()
         if let candidate, candidate.kind != .none, candidate.point.world != old?.point.world { model.noteSnap() }
         if case .failure(let reason) = result { model.notice = "Can't measure here. \(reason.message)" } else { model.notice = nil }
@@ -250,7 +251,7 @@ struct EditorView: View {
             let selected = m.id == model.selectedID
             let color = Palette.color(m.colorIndex)
             let width = Palette.lineWidth(m.lineWidthIndex) * (selected ? 1.4 : 1)
-            drawShape(in: &ctx, kind: m.kind, pts: pts, color: color, width: width, dashed: false)
+            drawShape(in: &ctx, kind: m.kind, pts: pts, color: color, width: width, dashed: m.kind == .surfaceAngle)
             for p in handles {
                 let r: CGFloat = selected ? 9 : 4
                 let dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
@@ -334,7 +335,7 @@ struct EditorView: View {
             if model.tool.autoCompleteCount == nil, !model.draft.isEmpty {
                 draftBar
             } else if !model.draft.isEmpty {
-                Text(model.tool == .angle ? "Tap the corner, then the second side" : "Tap the second point")
+                Text(draftHint)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -345,6 +346,14 @@ struct EditorView: View {
         .padding(.horizontal)
         .padding(.bottom, 4)
         .background(.bar)
+    }
+
+    private var draftHint: String {
+        switch model.tool {
+        case .angle: model.draft.count == 1 ? "Tap the corner" : "Tap the end of the second side"
+        case .surfaceAngle: "Tap the second surface"
+        default: "Tap the second point"
+        }
     }
 
     private var draftBar: some View {

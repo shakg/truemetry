@@ -31,6 +31,8 @@ public enum RefusalReason: String, Error, Sendable, Codable {
     case noDepth
     case tooFewPoints
     case pointsNotOnOnePlane
+    /// Angle between surfaces: a tapped point has no surface orientation.
+    case noSurfaceNormal
 
     /// Plain-words reason for the "Can't measure here" message.
     public var message: String {
@@ -40,6 +42,7 @@ public enum RefusalReason: String, Error, Sendable, Codable {
         case .noDepth: "No depth here. Try a point closer than 5 m on a non-reflective surface."
         case .tooFewPoints: "Add more points."
         case .pointsNotOnOnePlane: "Area points must lie on one flat surface."
+        case .noSurfaceNormal: "Tap a flat surface, like a wall, floor or table."
         }
     }
 }
@@ -55,10 +58,12 @@ public enum MeasurementKind: String, Sendable, Codable, CaseIterable {
     case area
     /// Angle at the middle of 3 points (radians).
     case angle
+    /// Angle between the two surfaces under 2 tapped points, across their edge (radians).
+    case surfaceAngle
 
     public var minPoints: Int {
         switch self {
-        case .distance, .height, .polyline: 2
+        case .distance, .height, .polyline, .surfaceAngle: 2
         case .area, .angle: 3
         }
     }
@@ -95,9 +100,11 @@ public enum MeasurementCalculator {
 
     public static func compute(_ kind: MeasurementKind, points: [ResolvedPoint],
                                farDistance: Double = 3) -> Result<MeasurementResult, RefusalReason> {
-        guard points.count >= kind.minPoints, kind != .angle || points.count == 3 else {
+        guard points.count >= kind.minPoints, kind != .angle || points.count == 3,
+              kind != .surfaceAngle || points.count == 2 else {
             return .failure(.tooFewPoints)
         }
+        if kind == .surfaceAngle { return surfaceAngle(points[0], points[1], farDistance: farDistance) }
         let world = points.map(\.world)
         if kind == .area {
             guard let fit = PlaneFitter.leastSquares(world),
@@ -120,11 +127,30 @@ public enum MeasurementCalculator {
         case .polyline: { p in zip(p, p.dropFirst()).reduce(0) { $0 + ($1.1 - $1.0).norm } }
         case .height: { abs($0[1].y - $0[0].y) }
         case .area: polygonArea
+        // Depends on surface normals, not point positions; see `surfaceAngle`.
+        case .surfaceAngle: { _ in .nan }
         case .angle: { p in
             guard let u = (p[0] - p[1]).normalized(), let v = (p[2] - p[1]).normalized() else { return 0 }
             return acos(max(-1, min(1, u.dot(v))))
         }
         }
+    }
+
+    /// One-sigma error of a surface normal's direction (radians), per source.
+    public static func normalSigma(_ source: MeasurementSource) -> Double {
+        source == .lidar ? 0.25 * .pi / 180 : 0.5 * .pi / 180
+    }
+
+    /// Dihedral angle between the surfaces at two points; normals must face the camera.
+    static func surfaceAngle(_ a: ResolvedPoint, _ b: ResolvedPoint, farDistance: Double) -> Result<MeasurementResult, RefusalReason> {
+        guard let na = a.normal?.normalized(), let nb = b.normal?.normalized() else { return .failure(.noSurfaceNormal) }
+        let value = Double.pi - acos(max(-1, min(1, na.dot(nb))))
+        let sa = normalSigma(a.source), sb = normalSigma(b.source)
+        let source: MeasurementSource = a.source == .lidar && b.source == .lidar ? .lidar : .surface
+        return .success(MeasurementResult(
+            kind: .surfaceAngle, value: value, error: 2 * (sa * sa + sb * sb).squareRoot(), source: source,
+            farWarning: a.cameraDistance > farDistance || b.cameraDistance > farDistance
+        ))
     }
 
     /// Area of a planar 3D polygon (vector area magnitude).

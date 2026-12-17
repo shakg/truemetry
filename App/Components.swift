@@ -62,6 +62,7 @@ extension MeasurementKind {
         case .height: "Height"
         case .area: "Area"
         case .angle: "Angle"
+        case .surfaceAngle: "Surfaces"
         }
     }
 
@@ -72,6 +73,7 @@ extension MeasurementKind {
         case .height: "arrow.up.and.down"
         case .area: "square.dashed"
         case .angle: "angle"
+        case .surfaceAngle: "square.split.diagonal"
         }
     }
 }
@@ -101,7 +103,7 @@ enum ValueText {
         switch r.kind {
         case .distance, .polyline, .height: return UnitFormatter.length(r.value, unit: unit)
         case .area: return UnitFormatter.area(r.value, unit: unit)
-        case .angle: return UnitFormatter.angle(r.value)
+        case .angle, .surfaceAngle: return UnitFormatter.angle(r.value)
         }
     }
 }

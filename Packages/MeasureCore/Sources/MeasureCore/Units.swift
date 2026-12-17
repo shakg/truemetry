@@ -64,7 +64,7 @@ public enum UnitFormatter {
             return lengthWithError(r.value, error: r.error, unit: unit)
         case .area:
             return "\(area(r.value, unit: unit)) ± \(area(r.error, unit: unit))"
-        case .angle:
+        case .angle, .surfaceAngle:
             return "\(angle(r.value)) ± \(angle(r.error))"
         }
     }
