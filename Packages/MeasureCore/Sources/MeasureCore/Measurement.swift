@@ -33,6 +33,8 @@ public enum RefusalReason: String, Error, Sendable, Codable {
     case pointsNotOnOnePlane
     /// Angle between surfaces: a tapped point has no surface orientation.
     case noSurfaceNormal
+    /// Circle: the 3 rim points lie (almost) on one line.
+    case pointsInLine
 
     /// Plain-words reason for the "Can't measure here" message.
     public var message: String {
@@ -43,6 +45,7 @@ public enum RefusalReason: String, Error, Sendable, Codable {
         case .tooFewPoints: "Add more points."
         case .pointsNotOnOnePlane: "Area points must lie on one flat surface."
         case .noSurfaceNormal: "Tap a flat surface, like a wall, floor or table."
+        case .pointsInLine: "Spread the 3 points around the circle's edge."
         }
     }
 }
@@ -60,13 +63,35 @@ public enum MeasurementKind: String, Sendable, Codable, CaseIterable {
     case angle
     /// Angle between the two surfaces under 2 tapped points, across their edge (radians).
     case surfaceAngle
+    /// Diameter of the circle through 3 points on its rim (metres).
+    case circle
 
     public var minPoints: Int {
         switch self {
         case .distance, .height, .polyline, .surfaceAngle: 2
-        case .area, .angle: 3
+        case .area, .angle, .circle: 3
         }
     }
+
+    /// Points after which the measurement is complete; nil when the user ends it (polyline, area).
+    public var fixedPointCount: Int? {
+        switch self {
+        case .distance, .height, .surfaceAngle: 2
+        case .angle, .circle: 3
+        case .polyline, .area: nil
+        }
+    }
+
+    /// Value is a length in metres.
+    public var isLength: Bool {
+        switch self {
+        case .distance, .polyline, .height, .circle: true
+        case .area, .angle, .surfaceAngle: false
+        }
+    }
+
+    /// Value is an angle in radians.
+    public var isAngle: Bool { self == .angle || self == .surfaceAngle }
 }
 
 /// A computed value with its source and ± (2 sigma).
@@ -100,12 +125,14 @@ public enum MeasurementCalculator {
 
     public static func compute(_ kind: MeasurementKind, points: [ResolvedPoint],
                                farDistance: Double = 3) -> Result<MeasurementResult, RefusalReason> {
-        guard points.count >= kind.minPoints, kind != .angle || points.count == 3,
-              kind != .surfaceAngle || points.count == 2 else {
+        guard points.count >= kind.minPoints, kind.fixedPointCount.map({ points.count == $0 }) ?? true else {
             return .failure(.tooFewPoints)
         }
         if kind == .surfaceAngle { return surfaceAngle(points[0], points[1], farDistance: farDistance) }
         let world = points.map(\.world)
+        if kind == .circle, Circle3D(through: world[0], world[1], world[2]) == nil {
+            return .failure(.pointsInLine)
+        }
         if kind == .area {
             guard let fit = PlaneFitter.leastSquares(world),
                   world.allSatisfy({ abs(fit.plane.signedDistance(to: $0)) <= areaPlanarityTolerance }) else {
@@ -129,6 +156,7 @@ public enum MeasurementCalculator {
         case .area: polygonArea
         // Depends on surface normals, not point positions; see `surfaceAngle`.
         case .surfaceAngle: { _ in .nan }
+        case .circle: { p in 2 * (Circle3D(through: p[0], p[1], p[2])?.radius ?? 0) }
         case .angle: { p in
             guard let u = (p[0] - p[1]).normalized(), let v = (p[2] - p[1]).normalized() else { return 0 }
             return acos(max(-1, min(1, u.dot(v))))

@@ -20,7 +20,7 @@ enum PhotoLoader {
 }
 
 enum EditorTool: String, CaseIterable, Identifiable {
-    case distance, polyline, height, area, angle, surfaceAngle, note
+    case distance, polyline, height, area, angle, circle, surfaceAngle, note
 
     var id: String { rawValue }
     var kind: MeasurementKind? { MeasurementKind(rawValue: rawValue) }
@@ -30,12 +30,8 @@ enum EditorTool: String, CaseIterable, Identifiable {
 
     /// Points after which the measurement completes by itself; nil means the user taps Done.
     var autoCompleteCount: Int? {
-        switch self {
-        case .distance, .height, .surfaceAngle: 2
-        case .angle: 3
-        case .note: 1
-        case .polyline, .area: nil
-        }
+        guard let kind else { return 1 }    // note
+        return kind.fixedPointCount
     }
 }
 

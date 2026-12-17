@@ -127,9 +127,10 @@ Every flow starts from one screen: the project list with a large capture button.
 **2. Capture and measure live**
 
 1. User points the phone; detected surfaces show as a light grid, LiDAR shows a depth quality ring.
-2. Tap the shutter: the app saves the capture bundle and shows the photo frozen.
-3. User taps two points for a distance; the value appears with its badge and ± error.
-4. Optional: add more measurements, a label or a note, then Done.
+2. User picks a tool (distance, path, height, area, angle, circle); it stays selected.
+3. User aims the centre reticle and taps + for each point; the value appears live with its badge and ± error. The reticle snaps to existing points.
+4. Quick check: read the value and close; nothing is saved.
+5. To keep it: tap Save. The app saves the capture bundle with every live measurement and stays on the camera. The saved photo opens in the editor with the same labels and can be measured further.
 
 **3. Measure later**
 

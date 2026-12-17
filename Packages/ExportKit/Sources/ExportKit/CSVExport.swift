@@ -22,7 +22,7 @@ public enum CSVExport {
     static func numbers(_ r: MeasurementResult, unit: LengthUnit) -> (String, String, String) {
         func f(_ v: Double, _ d: Int) -> String { String(format: "%.\(d)f", v) }
         switch r.kind {
-        case .distance, .polyline, .height:
+        case .distance, .polyline, .height, .circle:
             let (scale, name, digits): (Double, String, Int) = switch unit {
             case .millimetres: (1000, "mm", 0)
             case .centimetres: (100, "cm", 1)

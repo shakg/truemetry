@@ -22,16 +22,52 @@ struct CaptureView: View {
     }
 }
 
+/// Creates the capture controller once. A `@State` default value is evaluated on every
+/// init of the view struct, so `@State var controller = CaptureController()` built a new
+/// ARView each time the parent redrew. Those extra ARViews are the likely cause of the
+/// camera feed flickering and going black right after opening.
 private struct LiveCaptureView: View {
+    let project: Project
+    var onDone: (Capture?) -> Void
+    @State private var controller: CaptureController?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let controller {
+                LiveCaptureScreen(controller: controller, project: project, onDone: onDone)
+            }
+        }
+        .onAppear {
+            if controller == nil { controller = CaptureController() }
+        }
+    }
+}
+
+/// Tools offered over the camera. Each stays selected until another is picked.
+enum LiveTool: String, CaseIterable, Identifiable {
+    case distance, polyline, height, area, angle, circle
+
+    var id: String { rawValue }
+    var kind: MeasurementKind { MeasurementKind(rawValue: rawValue) ?? .distance }
+}
+
+/// Flow 2: live measuring over the AR view. Pick a tool, aim the centre, tap + for each
+/// point. Close discards; Save keeps the photo with every live measurement and stays here.
+private struct LiveCaptureScreen: View {
+    let controller: CaptureController
     let project: Project
     var onDone: (Capture?) -> Void
 
     @Environment(\.modelContext) private var context
-    @State private var controller = CaptureController()
+    @State private var tool: LiveTool = .distance
     @State private var error: String?
     @State private var shutterTick = 0
     @State private var pointTick = 0
     @State private var showPaywall = false
+    /// Photos saved in this session, newest last.
+    @State private var saved: [Capture] = []
+    @State private var savedToast = false
     @AppStorage(UnitPreference.key) private var unitRaw = UnitPreference.defaultRaw
 
     private var unit: LengthUnit { LengthUnit(rawValue: unitRaw) ?? .centimetres }
@@ -40,18 +76,30 @@ private struct LiveCaptureView: View {
         ZStack {
             ARViewContainer(arView: controller.arView).ignoresSafeArea()
             LiveOverlay(controller: controller, unit: unit).ignoresSafeArea()
-            if controller.tier == .precision { RangeRing(range: controller.depthRange) }
-            VStack {
-                hint
+            if controller.tier == .precision { RangeRing(range: controller.depthRange).offset(y: 70) }
+            VStack(spacing: 12) {
+                topBar
                 Spacer()
+                if controller.canFinishLive { finishBar }
+                LiveToolPicker(tool: $tool)
                 controls
             }
             .padding()
         }
-        .onAppear { controller.start() }
+        .onAppear {
+            controller.tool = tool.kind
+            controller.start()
+        }
         .onDisappear { controller.pause() }
+        .onChange(of: tool) { controller.tool = tool.kind }
         .sensoryFeedback(.impact, trigger: shutterTick)
         .sensoryFeedback(.selection, trigger: pointTick)
+        .sensoryFeedback(.selection, trigger: controller.reticleSnapped) { _, snapped in snapped }
+        .task(id: savedToast) {
+            guard savedToast else { return }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation { savedToast = false }
+        }
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .alert("Could not save", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
@@ -60,70 +108,151 @@ private struct LiveCaptureView: View {
         }
     }
 
-    /// Tracking problems first, then the coach steps: floor, then a wall (flow 1, step 4).
+    // MARK: Hints
+
+    /// Tracking problems first, then the coach step, then what to do with the tool.
     private var hintText: String? {
         if let f = controller.failure { return f }
         if let t = controller.trackingMessage { return t }
-        if !controller.hasFloor { return "Point at the floor and sweep slowly" }
-        if !controller.hasWall && controller.tier == .surface { return "Now sweep across a wall" }
-        return nil
+        if let n = controller.liveNotice { return "Can't measure this. \(n)" }
+        if controller.reticle == nil {
+            if !controller.hasFloor && controller.tier == .surface { return "Point at the floor and sweep slowly" }
+            return controller.tier == .precision ? "No depth here. Aim at a surface closer than 5 m"
+                                                 : "No surface here. Sweep slowly across it"
+        }
+        return toolHint
     }
 
-    @ViewBuilder private var hint: some View {
-        if let text = hintText {
-            Text(text)
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .transition(.opacity)
-                .accessibilityAddTraits(.updatesFrequently)
+    private var toolHint: String {
+        let n = controller.livePending.count
+        switch tool {
+        case .distance, .height: return n == 0 ? "Aim at the start and tap +" : "Aim at the end and tap +"
+        case .polyline: return n == 0 ? "Aim at the start and tap +" : "Add points, then tap Done"
+        case .area: return n < 3 ? "Tap + at each corner" : "Add corners, or aim at the first one to close"
+        case .angle:
+            return ["Aim at the end of one side", "Aim at the corner", "Aim at the end of the other side"][min(n, 2)]
+        case .circle: return ["Aim at the edge of the circle", "Aim at a second point on the edge",
+                              "Aim at a third point on the edge"][min(n, 2)]
         }
+    }
+
+    // MARK: Bars
+
+    private var topBar: some View {
+        HStack(alignment: .top) {
+            roundButton("xmark", label: "Close") { onDone(nil) }
+            Spacer()
+            if let text = hintText {
+                Text(text)
+                    .font(.callout.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            Spacer()
+            roundButton("arrow.uturn.backward", label: "Undo") { controller.undoLive() }
+                .disabled(controller.livePending.isEmpty && controller.liveMeasurements.isEmpty)
+                .contextMenu {
+                    Button("Clear all", systemImage: "trash", role: .destructive) { controller.clearLive() }
+                }
+        }
+        .overlay(alignment: .top) {
+            if savedToast, let last = saved.last {
+                Button {
+                    onDone(last)
+                } label: {
+                    let n = last.measurements?.count ?? 0
+                    Label("Saved with \(n) \(n == 1 ? "measurement" : "measurements") · Open", systemImage: "checkmark.circle.fill")
+                        .font(.callout.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .offset(y: 56)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+    }
+
+    private var finishBar: some View {
+        Button {
+            controller.finishLive()
+            pointTick += 1
+        } label: {
+            Text("Done").font(.headline).padding(.horizontal, 28).padding(.vertical, 10)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
     }
 
     private var controls: some View {
         HStack {
-            Button {
-                onDone(nil)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.title2.weight(.semibold))
-                    .frame(width: 56, height: 56)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .accessibilityLabel("Close")
-            Spacer()
-            Button(action: shoot) {
-                ZStack {
-                    Circle().strokeBorder(.white, lineWidth: 4).frame(width: 78, height: 78)
-                    Circle().fill(.white).frame(width: 64, height: 64)
-                    if controller.isSaving { ProgressView().tint(.black) }
-                }
-                .opacity(controller.canCapture ? 1 : 0.4)
-            }
-            .disabled(!controller.canCapture)
-            .accessibilityLabel("Take photo")
+            lastSaved
             Spacer()
             Button {
                 if controller.addLivePoint() { pointTick += 1 }
             } label: {
-                Image(systemName: "plus")
-                    .font(.title2.weight(.semibold))
-                    .frame(width: 56, height: 56)
-                    .background(.ultraThinMaterial, in: Circle())
+                ZStack {
+                    Circle().strokeBorder(.white, lineWidth: 4).frame(width: 78, height: 78)
+                    Circle().fill(.white).frame(width: 64, height: 64)
+                    Image(systemName: "plus").font(.title.weight(.bold)).foregroundStyle(.black)
+                }
+                .opacity(controller.reticle == nil ? 0.4 : 1)
             }
             .disabled(controller.reticle == nil)
-            .opacity(controller.reticle == nil ? 0.4 : 1)
-            .accessibilityLabel(controller.livePending.isEmpty ? "Add start point" : "Add end point")
-            .contextMenu {
-                Button("Undo last point", systemImage: "arrow.uturn.backward") { controller.undoLive() }
+            .accessibilityLabel(controller.livePending.isEmpty ? "Add start point" : "Add point")
+            Spacer()
+            Button(action: save) {
+                ZStack {
+                    Circle().fill(.ultraThinMaterial).frame(width: 56, height: 56)
+                    if controller.isSaving {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "camera.fill").font(.title3.weight(.semibold))
+                    }
+                }
+                .opacity(controller.canCapture ? 1 : 0.4)
             }
+            .disabled(!controller.canCapture)
+            .accessibilityLabel("Save photo with measurements")
         }
         .foregroundStyle(.white)
     }
 
-    private func shoot() {
-        // PAY-1: the shutter tap after the free captures opens the paywall.
+    /// Thumbnail of the last photo saved here; opens it in the editor.
+    @ViewBuilder private var lastSaved: some View {
+        if let last = saved.last {
+            Button { onDone(last) } label: {
+                Thumbnail(data: last.thumbnail)
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white, lineWidth: 2))
+            }
+            .accessibilityLabel("Open last saved photo")
+        } else {
+            Color.clear.frame(width: 56, height: 56)
+        }
+    }
+
+    private func roundButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.semibold))
+                .frame(width: 48, height: 48)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .foregroundStyle(.white)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: Save
+
+    /// Saves the photo, its metadata and every live measurement, then stays on the camera.
+    private func save() {
+        // PAY-1: saving after the free captures opens the paywall.
         let used = (try? Store.countedCaptures(in: context)) ?? 0
         if !Purchases.shared.isPro && used >= Store.freeCaptureLimit {
             showPaywall = true
@@ -131,18 +260,20 @@ private struct LiveCaptureView: View {
         }
         shutterTick += 1
         let turns = displayRotation(for: Self.interfaceOrientation)
+        let live = controller.liveMeasurements
         Task {
             do {
                 let frame = try await controller.capture(displayRotation: turns)
                 let capture = try Store.add(frame.bundle, thumbnail: frame.thumbnail, to: project, in: context)
-                // Live distances share the capture's world frame, so they carry over as-is.
-                for (i, live) in controller.liveMeasurements.enumerated() {
-                    let m = SavedMeasurement(result: live.result, points: live.points, colorIndex: i % Palette.colors.count)
-                    context.insert(m)
-                    m.capture = capture
+                // Live measurements share the capture's world frame, so they carry over as-is.
+                for (i, m) in live.enumerated() {
+                    let item = SavedMeasurement(result: m.result, points: m.world, colorIndex: i % Palette.colors.count)
+                    context.insert(item)
+                    item.capture = capture
                 }
                 try context.save()
-                onDone(capture)
+                saved.append(capture)
+                withAnimation { savedToast = true }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -154,7 +285,37 @@ private struct LiveCaptureView: View {
     }
 }
 
-/// Reticle and live distances drawn over the AR view (MEA-2).
+private struct LiveToolPicker: View {
+    @Binding var tool: LiveTool
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(LiveTool.allCases) { t in
+                    Button {
+                        tool = t
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: t.kind.symbol).font(.system(size: 17, weight: .semibold))
+                            Text(t.kind.title).font(.caption2.weight(.medium))
+                        }
+                        .frame(minWidth: 54, minHeight: 46)
+                        .foregroundStyle(tool == t ? .black : .white)
+                        .background(tool == t ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(t.kind.title)
+                    .accessibilityAddTraits(tool == t ? .isSelected : [])
+                }
+            }
+            .padding(4)
+        }
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Reticle, live measurements and the one being placed, drawn over the AR view (MEA-2).
 private struct LiveOverlay: View {
     let controller: CaptureController
     let unit: LengthUnit
@@ -162,43 +323,51 @@ private struct LiveOverlay: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
             Canvas { ctx, size in
+                let bounds = CGRect(origin: .zero, size: size)
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let project = { (w: Vec3) in controller.project(w) }
                 for (i, m) in controller.liveMeasurements.enumerated() {
                     let color = Palette.color(i)
-                    guard let a = controller.project(m.points[0]), let b = controller.project(m.points[1]) else { continue }
-                    line(&ctx, a, b, color: color, dashed: false)
-                    tag(&ctx, "\(ValueText.text(m.result, unit: unit)) · \(m.result.source.title)", at: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 18))
-                }
-                if let start = controller.livePending.first, let a = controller.project(start.world) {
-                    line(&ctx, a, center, color: .white, dashed: true)
-                    if let r = controller.liveDraft {
-                        tag(&ctx, "\(ValueText.text(r, unit: unit)) · \(r.source.title)", at: CGPoint(x: center.x, y: center.y - 44))
+                    let at = MeasureDrawing.shape(&ctx, kind: m.kind, points: m.world, project: project,
+                                                  color: color, width: 3, dashed: false)
+                    for p in m.world.compactMap(project) { MeasureDrawing.dot(&ctx, at: p, radius: 4, fill: color) }
+                    if let at {
+                        MeasureDrawing.label(&ctx, text: "\(ValueText.text(m.result, unit: unit)) · \(m.result.source.title)",
+                                             at: at, color: color, bounds: bounds, font: .callout.weight(.semibold))
                     }
                 }
+                drawDraft(&ctx, center: center, bounds: bounds)
                 let ok = controller.reticle != nil
-                let ring = Path(ellipseIn: CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28))
+                let r: CGFloat = controller.reticleSnapped ? 18 : 14
+                let ring = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
+                ctx.stroke(ring, with: .color(.black.opacity(0.3)), lineWidth: 4.5)
                 ctx.stroke(ring, with: .color(ok ? .white : .white.opacity(0.4)), lineWidth: 2.5)
-                ctx.fill(Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)),
-                         with: .color(ok ? .white : .clear))
+                MeasureDrawing.dot(&ctx, at: center, radius: 3, fill: ok ? .white : .clear)
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func line(_ ctx: inout GraphicsContext, _ a: CGPoint, _ b: CGPoint, color: Color, dashed: Bool) {
-        var p = Path()
-        p.addLines([a, b])
-        let style = StrokeStyle(lineWidth: 3, lineCap: .round, dash: dashed ? [8, 6] : [])
-        ctx.stroke(p, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: style.dash))
-        ctx.stroke(p, with: .color(color), style: style)
-    }
-
-    private func tag(_ ctx: inout GraphicsContext, _ text: String, at p: CGPoint) {
-        let t = ctx.resolve(Text(text).font(.callout.weight(.semibold)).foregroundStyle(.white))
-        let s = t.measure(in: CGSize(width: 320, height: 60))
-        let rect = CGRect(x: p.x - s.width / 2 - 10, y: p.y - s.height / 2 - 5, width: s.width + 20, height: s.height + 10)
-        ctx.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(.black.opacity(0.65)))
-        ctx.draw(t, at: p)
+    /// Pending points plus the reticle, dashed, with the running value above the reticle.
+    private func drawDraft(_ ctx: inout GraphicsContext, center: CGPoint, bounds: CGRect) {
+        let pending = controller.livePending
+        guard !pending.isEmpty else { return }
+        // The reticle is always drawn at the centre, even if its world point projects a
+        // pixel off, so the dashed line meets the ring.
+        let draft = controller.liveDraftPoints.map(\.world)
+        let reticleWorld = controller.reticle?.world
+        let snapped = controller.reticleSnapped
+        let projectDraft = { (w: Vec3) -> CGPoint? in w == reticleWorld && !snapped ? center : controller.project(w) }
+        MeasureDrawing.shape(&ctx, kind: controller.tool, points: draft, project: projectDraft,
+                             color: .white, width: 3, dashed: true)
+        for p in pending.compactMap({ controller.project($0.world) }) {
+            MeasureDrawing.dot(&ctx, at: p, radius: 6, fill: .white, stroke: .accentColor)
+        }
+        if let r = controller.liveDraft {
+            MeasureDrawing.label(&ctx, text: "\(ValueText.text(r, unit: unit)) · \(r.source.title)",
+                                 at: CGPoint(x: center.x, y: center.y - 48), color: .white, bounds: bounds,
+                                 font: .callout.weight(.semibold))
+        }
     }
 }
 

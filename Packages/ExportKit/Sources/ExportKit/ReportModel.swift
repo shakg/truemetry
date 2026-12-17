@@ -115,10 +115,9 @@ extension MeasurementKind {
         case .area: "Area"
         case .angle: "Angle"
         case .surfaceAngle: "Surface angle"
+        case .circle: "Circle (diameter)"
         }
     }
-
-    var isLength: Bool { self == .distance || self == .polyline || self == .height }
 }
 
 extension MeasurementSource {
@@ -137,6 +136,7 @@ public enum ExportText {
         guard r.source == .manual else { return UnitFormatter.result(r, unit: unit) }
         switch r.kind {
         case .distance, .polyline, .height: return UnitFormatter.length(r.value, unit: unit)
+        case .circle: return "⌀ " + UnitFormatter.length(r.value, unit: unit)
         case .area: return UnitFormatter.area(r.value, unit: unit)
         case .angle, .surfaceAngle: return UnitFormatter.angle(r.value)
         }

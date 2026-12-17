@@ -62,6 +62,8 @@ public enum UnitFormatter {
         switch r.kind {
         case .distance, .polyline, .height:
             return lengthWithError(r.value, error: r.error, unit: unit)
+        case .circle:
+            return "⌀ " + lengthWithError(r.value, error: r.error, unit: unit)
         case .area:
             return "\(area(r.value, unit: unit)) ± \(area(r.error, unit: unit))"
         case .angle, .surfaceAngle:

@@ -10,10 +10,9 @@ struct EditorView: View {
     @Environment(\.modelContext) private var context
     @AppStorage(UnitPreference.key) private var unitRaw = UnitPreference.defaultRaw
 
-    @State private var zoom: CGFloat = 1
-    @State private var baseZoom: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var baseOffset: CGSize = .zero
+    /// Zoom and pan of the photo; two fingers move it, one finger measures.
+    @State private var zoom: Double = 1
+    @State private var offset: Vec2 = .zero
     @State private var gesture: GestureMode = .none
     @State private var detail: SavedMeasurement?
     @State private var listExpanded = true
@@ -25,7 +24,8 @@ struct EditorView: View {
 
     enum GestureMode: Equatable {
         case none
-        case pan
+        /// A one-finger drag that started away from any handle: ignored.
+        case idle
         case point(id: UUID, index: Int, finger: CGPoint, candidate: SnappedPoint?)
     }
 
@@ -94,13 +94,20 @@ struct EditorView: View {
         func display(_ p: CGPoint) -> Vec2 { Vec2((p.x - origin.x) / scale, (p.y - origin.y) / scale) }
     }
 
-    private func frame(in size: CGSize) -> Frame? {
+    private func viewport(in size: CGSize) -> Viewport? {
         guard let ds = model.display?.displaySize else { return nil }
-        let fit = min(size.width / ds.x, size.height / ds.y)
-        let s = fit * zoom
-        let origin = CGPoint(x: size.width / 2 - ds.x * s / 2 + offset.width,
-                             y: size.height / 2 - ds.y * s / 2 + offset.height)
-        return Frame(origin: origin, scale: s, displaySize: ds, bounds: CGRect(origin: .zero, size: size))
+        return Viewport(contentSize: ds, containerSize: Vec2(size.width, size.height), zoom: zoom, offset: offset)
+    }
+
+    private func frame(in size: CGSize) -> Frame? {
+        guard let v = viewport(in: size) else { return nil }
+        return Frame(origin: CGPoint(x: v.origin.x, y: v.origin.y), scale: v.scale, displaySize: v.contentSize,
+                     bounds: CGRect(origin: .zero, size: size))
+    }
+
+    private func apply(_ v: Viewport) {
+        zoom = v.zoom
+        offset = v.offset
     }
 
     private func screen(_ world: Vec3, _ f: Frame) -> CGPoint? {
@@ -133,8 +140,15 @@ struct EditorView: View {
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { v in tap(v.location, f) })
-            .simultaneousGesture(dragGesture(f, size: size))
-            .simultaneousGesture(magnifyGesture(size: size))
+            .simultaneousGesture(dragGesture(f))
+            .gesture(PinchGesture { factor, anchor in
+                guard let v = viewport(in: size) else { return }
+                apply(v.zoomed(by: factor, anchor: Vec2(anchor.x, anchor.y)))
+            } ended: { settle(size) })
+            .gesture(TwoFingerPanGesture { delta in
+                guard let v = viewport(in: size) else { return }
+                apply(v.panned(by: Vec2(delta.width, delta.height)))
+            } ended: { settle(size) })
             .overlay(alignment: .top) { noticeBanner }
         } else if let error = model.loadError {
             ContentUnavailableView("Can't open photo", systemImage: "photo.badge.exclamationmark", description: Text(error))
@@ -162,7 +176,9 @@ struct EditorView: View {
         model.tap(sensorPixel: px, radius: Double(hitRadius / f.scale), context: context)
     }
 
-    private func dragGesture(_ f: Frame, size: CGSize) -> some Gesture {
+    /// One finger drags the selected measurement's handles; anything else is left to
+    /// taps (measuring) and two-finger gestures (navigating).
+    private func dragGesture(_ f: Frame) -> some Gesture {
         DragGesture(minimumDistance: 6)
             .onChanged { v in
                 switch gesture {
@@ -171,25 +187,20 @@ struct EditorView: View {
                         gesture = .point(id: id, index: index, finger: v.location, candidate: nil)
                         updatePointDrag(v.location, f)
                     } else {
-                        gesture = .pan
+                        gesture = .idle
                     }
-                case .pan:
-                    offset = CGSize(width: baseOffset.width + v.translation.width,
-                                    height: baseOffset.height + v.translation.height)
+                case .idle:
+                    break
                 case .point:
                     updatePointDrag(v.location, f)
                 }
             }
             .onEnded { _ in
                 if case .point(let id, let index, _, let candidate) = gesture,
-                   let m = model.measurements.first(where: { $0.id == id }) {
-                    if let candidate {
-                        model.move(m, index: index, to: candidate.point, context: context)
-                    }
+                   let m = model.measurements.first(where: { $0.id == id }), let candidate {
+                    model.move(m, index: index, to: candidate.point, context: context)
                 }
                 gesture = .none
-                clampOffset(size: size)
-                baseOffset = offset
             }
     }
 
@@ -203,24 +214,10 @@ struct EditorView: View {
         gesture = .point(id: id, index: index, finger: location, candidate: candidate)
     }
 
-    private func magnifyGesture(size: CGSize) -> some Gesture {
-        MagnifyGesture()
-            .onChanged { v in zoom = min(max(baseZoom * v.magnification, 1), 10) }
-            .onEnded { _ in
-                baseZoom = zoom
-                clampOffset(size: size)
-                baseOffset = offset
-            }
-    }
-
-    private func clampOffset(size: CGSize) {
-        guard let ds = model.display?.displaySize else { return }
-        let fit = min(size.width / ds.x, size.height / ds.y)
-        let w = ds.x * fit * zoom, h = ds.y * fit * zoom
-        let mx = max(0, (w - size.width) / 2), my = max(0, (h - size.height) / 2)
-        withAnimation(.snappy) {
-            offset = CGSize(width: min(max(offset.width, -mx), mx), height: min(max(offset.height, -my), my))
-        }
+    /// After a gesture: keep the photo covering the view.
+    private func settle(_ size: CGSize) {
+        guard let v = viewport(in: size) else { return }
+        withAnimation(.snappy) { apply(v.clamped()) }
     }
 
     /// Handle of the selected measurement under a screen point.
@@ -233,97 +230,39 @@ struct EditorView: View {
     }
 
     private func draw(in ctx: inout GraphicsContext, _ f: Frame) {
+        let project = { (w: Vec3) in screen(w, f) }
         for m in model.measurements {
             var world = m.points
             if case .point(let id, let index, _, let candidate) = gesture, id == m.id, let c = candidate,
                world.indices.contains(index) {
                 world[index] = c.point.world
             }
-            let handles = world.compactMap { screen($0, f) }
-            if m.kind == .height, world.count == 2 {
-                // Show what is measured: the vertical rise above the first point, plus a
-                // dashed guide to the second point.
-                let top = Vec3(world[0].x, world[1].y, world[0].z)
-                if let a = screen(top, f), let b = screen(world[1], f) {
-                    var guide = Path()
-                    guide.addLines([a, b])
-                    ctx.stroke(guide, with: .color(Palette.color(m.colorIndex).opacity(0.8)),
-                               style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-                }
-                world[1] = top
-            }
-            let pts = world.compactMap { screen($0, f) }
-            guard pts.count == world.count, !pts.isEmpty else { continue }
+            let handles = world.compactMap(project)
+            guard handles.count == world.count, !handles.isEmpty else { continue }
             let selected = m.id == model.selectedID
             let color = Palette.color(m.colorIndex)
             let width = Palette.lineWidth(m.lineWidthIndex) * (selected ? 1.4 : 1)
-            drawShape(in: &ctx, kind: m.kind, pts: pts, color: color, width: width, dashed: m.kind == .surfaceAngle)
+            let labelAt = MeasureDrawing.shape(&ctx, kind: m.kind, points: world, project: project,
+                                               color: color, width: width, dashed: m.kind == .surfaceAngle)
             for p in handles {
-                let r: CGFloat = selected ? 9 : 4
-                let dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
-                ctx.fill(dot, with: .color(selected ? .white : color))
-                if selected { ctx.stroke(dot, with: .color(color), lineWidth: 3) }
+                MeasureDrawing.dot(&ctx, at: p, radius: selected ? 9 : 4, fill: selected ? .white : color,
+                                   stroke: selected ? color : nil)
             }
             let text = "\(ValueText.text(m.shown, unit: unit)) · \(m.shown.source.title)"
-            label(in: &ctx, text: text, at: labelPoint(m.kind, pts), color: color, bounds: f.bounds)
+            MeasureDrawing.label(&ctx, text: text, at: labelAt ?? handles[0], color: color, bounds: f.bounds)
         }
         for note in model.capture.notes ?? [] {
             guard let w = note.point, let p = screen(w, f) else { continue }
-            let pin = Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
-            ctx.fill(pin, with: .color(.white))
-            ctx.stroke(pin, with: .color(.black), lineWidth: 2)
-            label(in: &ctx, text: note.text, at: CGPoint(x: p.x, y: p.y - 18), color: .white, bounds: f.bounds)
+            MeasureDrawing.dot(&ctx, at: p, radius: 5, fill: .white, stroke: .black)
+            MeasureDrawing.label(&ctx, text: note.text, at: CGPoint(x: p.x, y: p.y - 18), color: .white, bounds: f.bounds)
         }
-        let draft = model.draft.compactMap { screen($0.point.world, f) }
+        let draft = model.draft.map(\.point.world)
         if !draft.isEmpty, let kind = model.tool.kind {
-            drawShape(in: &ctx, kind: kind, pts: draft, color: .white, width: 2.5, dashed: true)
-            for p in draft {
-                let dot = Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12))
-                ctx.fill(dot, with: .color(.white))
-                ctx.stroke(dot, with: .color(.accentColor), lineWidth: 2)
+            MeasureDrawing.shape(&ctx, kind: kind, points: draft, project: project, color: .white, width: 2.5, dashed: true)
+            for p in draft.compactMap(project) {
+                MeasureDrawing.dot(&ctx, at: p, radius: 6, fill: .white, stroke: .accentColor)
             }
         }
-    }
-
-    private func drawShape(in ctx: inout GraphicsContext, kind: MeasurementKind, pts: [CGPoint],
-                           color: Color, width: CGFloat, dashed: Bool) {
-        var path = Path()
-        path.addLines(pts)
-        if kind == .area, pts.count >= 3 {
-            path.closeSubpath()
-            ctx.fill(path, with: .color(color.opacity(0.2)))
-        }
-        let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dashed ? [8, 6] : [])
-        ctx.stroke(path, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: width + 2, lineCap: .round, lineJoin: .round, dash: style.dash))
-        ctx.stroke(path, with: .color(color), style: style)
-    }
-
-    private func labelPoint(_ kind: MeasurementKind, _ pts: [CGPoint]) -> CGPoint {
-        func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
-        switch kind {
-        case .angle where pts.count == 3: return CGPoint(x: pts[1].x, y: pts[1].y - 28)
-        case .area:
-            let n = CGFloat(pts.count)
-            return CGPoint(x: pts.map(\.x).reduce(0, +) / n, y: pts.map(\.y).reduce(0, +) / n)
-        default:
-            let i = max(0, pts.count / 2 - 1)
-            // Sit just above the line so it stays visible.
-            let m = pts.count >= 2 ? mid(pts[i], pts[i + 1]) : pts[0]
-            return CGPoint(x: m.x, y: m.y - 18)
-        }
-    }
-
-    private func label(in ctx: inout GraphicsContext, text: String, at point: CGPoint, color: Color, bounds: CGRect) {
-        let t = ctx.resolve(Text(text).font(.caption.weight(.semibold)).foregroundStyle(.white))
-        let s = t.measure(in: CGSize(width: 320, height: 60))
-        // Keep the whole label on screen.
-        let hw = s.width / 2 + 10, hh = s.height / 2 + 6
-        let p = CGPoint(x: min(max(point.x, bounds.minX + hw), max(bounds.minX + hw, bounds.maxX - hw)),
-                        y: min(max(point.y, bounds.minY + hh), max(bounds.minY + hh, bounds.maxY - hh)))
-        let rect = CGRect(x: p.x - s.width / 2 - 8, y: p.y - s.height / 2 - 4, width: s.width + 16, height: s.height + 8)
-        ctx.fill(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(.black.opacity(0.7)))
-        ctx.stroke(Path(roundedRect: rect, cornerRadius: rect.height / 2), with: .color(color), lineWidth: 1.5)
-        ctx.draw(t, at: p)
     }
 
     // MARK: Bottom panel
@@ -350,6 +289,7 @@ struct EditorView: View {
         switch model.tool {
         case .angle: model.draft.count == 1 ? "Tap the corner" : "Tap the end of the second side"
         case .surfaceAngle: "Tap the second surface"
+        case .circle: model.draft.count == 1 ? "Tap a second point on the edge" : "Tap a third point on the edge"
         default: "Tap the second point"
         }
     }
@@ -405,6 +345,10 @@ struct EditorView: View {
     }
 
     private var toolPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) { toolButtons }
+    }
+
+    private var toolButtons: some View {
         HStack(spacing: 4) {
             ForEach(EditorTool.allCases) { tool in
                 Button {
@@ -414,7 +358,8 @@ struct EditorView: View {
                         Image(systemName: tool.symbol).font(.system(size: 18))
                         Text(tool.title).font(.caption2)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .frame(minWidth: 52, minHeight: 48)
+                    .padding(.horizontal, 2)
                     .foregroundStyle(model.tool == tool ? Color.accentColor : .secondary)
                     .background(model.tool == tool ? Color.accentColor.opacity(0.12) : .clear,
                                 in: RoundedRectangle(cornerRadius: 10))

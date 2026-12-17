@@ -40,18 +40,26 @@ enum AnnotationDrawer {
         cg.saveGState()
         cg.clip(to: rect)
         for (i, item) in capture.items.enumerated() {
-            var world = item.points
-            if item.kind == .height, world.count == 2 { world[1] = Vec3(world[0].x, world[1].y, world[0].z) }
-            let pts = world.compactMap(screen)
-            guard pts.count == world.count, !pts.isEmpty else { continue }
+            guard let shape = MeasurementShape.make(item.kind, points: item.points),
+                  item.points.allSatisfy({ screen($0) != nil }) else { continue }
+            let pts = shape.path.compactMap(screen)
+            guard !pts.isEmpty else { continue }
             let color = AnnotationStyle.color(item.colorIndex)
             let path = CGMutablePath()
             path.addLines(between: pts)
-            if item.kind == .area, pts.count >= 3 {
+            if shape.closed, pts.count >= 3 {
                 path.closeSubpath()
-                cg.addPath(path)
-                cg.setFillColor(color.withAlphaComponent(0.2).cgColor)
-                cg.fillPath()
+                if shape.filled {
+                    cg.addPath(path)
+                    cg.setFillColor(color.withAlphaComponent(0.2).cgColor)
+                    cg.fillPath()
+                }
+            }
+            if shape.guide.count == 2, let a = screen(shape.guide[0]), let b = screen(shape.guide[1]) {
+                cg.setLineDash(phase: 0, lengths: [5 * k, 5 * k])
+                cg.setStrokeColor(color.withAlphaComponent(0.8).cgColor)
+                cg.setLineWidth(1.5 * k)
+                cg.strokeLineSegments(between: [a, b])
             }
             let w = AnnotationStyle.lineWidth(item.lineWidthIndex) * k
             cg.setLineCap(.round)
@@ -71,26 +79,19 @@ enum AnnotationDrawer {
                 cg.setFillColor(color.cgColor)
                 cg.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
             }
-            badge("\(i + 1)", at: labelPoint(item.kind, pts, offset: 16 * k), color: color, fontSize: 13 * k, in: rect)
+            let anchor = screen(shape.labelAnchor) ?? pts[0]
+            let at = switch item.kind {
+            case .area, .circle: anchor
+            case .angle: CGPoint(x: anchor.x, y: anchor.y - 16 * k * 1.6)
+            default: CGPoint(x: anchor.x, y: anchor.y - 16 * k)
+            }
+            badge("\(i + 1)", at: at, color: color, fontSize: 13 * k, in: rect)
         }
         for note in capture.notes {
             guard let w = note.point, let p = screen(w) else { continue }
             badge(note.text, at: CGPoint(x: p.x, y: p.y - 14 * k), color: .white, fontSize: 12 * k, in: rect)
         }
         cg.restoreGState()
-    }
-
-    static func labelPoint(_ kind: MeasurementKind, _ pts: [CGPoint], offset: CGFloat) -> CGPoint {
-        switch kind {
-        case .angle where pts.count == 3: return CGPoint(x: pts[1].x, y: pts[1].y - offset * 1.6)
-        case .area:
-            let n = CGFloat(pts.count)
-            return CGPoint(x: pts.map(\.x).reduce(0, +) / n, y: pts.map(\.y).reduce(0, +) / n)
-        default:
-            guard pts.count >= 2 else { return pts[0] }
-            let i = max(0, pts.count / 2 - 1)
-            return CGPoint(x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 - offset)
-        }
     }
 
     /// Rounded label with a coloured outline, kept inside `bounds`.

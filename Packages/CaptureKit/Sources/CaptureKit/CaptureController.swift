@@ -36,15 +36,26 @@ public final class CaptureController: NSObject {
 
     // MARK: Live measuring (MEA-2)
 
+    /// Tool used for the next live measurement; changing it drops unfinished points.
+    public var tool: MeasurementKind = .distance {
+        didSet { if tool != oldValue { livePending = [] } }
+    }
     /// What the centre of the screen hits now; nil when it hits no surface.
     public private(set) var reticle: ResolvedPoint?
+    /// True when the reticle sits on an existing live point.
+    public private(set) var reticleSnapped = false
     /// Why the centre can't be measured, in plain words.
     public private(set) var reticleRefusal: String?
-    /// Points of the distance being placed (0 or 1).
+    /// Points of the measurement being placed.
     public private(set) var livePending: [ResolvedPoint] = []
-    /// Finished live distances, in world coordinates of this session.
+    /// Finished live measurements, in world coordinates of this session.
     public private(set) var liveMeasurements: [LiveMeasurement] = []
+    /// Plain-words reason the last measurement could not be made; cleared by the next point.
+    public private(set) var liveNotice: String?
     @ObservationIgnored private var lastRaycast: TimeInterval = 0
+    @ObservationIgnored private var isRunning = false
+    /// Snap radius around existing live points, in screen points.
+    @ObservationIgnored public var snapRadius: CGFloat = 22
 
     @ObservationIgnored private var planeEntities: [UUID: AnchorEntity] = [:]
     @ObservationIgnored private var planeIsHorizontal: [UUID: Bool] = [:]
@@ -61,8 +72,11 @@ public final class CaptureController: NSObject {
 
     public var canCapture: Bool { isTrackingNormal && !isSaving }
 
+    /// Starts the session once; later calls (e.g. a second onAppear) only resume it
+    /// without resetting tracking, so live measurements keep their place.
     public func start() {
-        guard ARWorldTrackingConfiguration.isSupported else { return }
+        guard ARWorldTrackingConfiguration.isSupported, !isRunning else { return }
+        isRunning = true
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
@@ -71,42 +85,77 @@ public final class CaptureController: NSObject {
         if let format = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             config.videoFormat = format
         }
-        planeEntities.values.forEach { arView.scene.removeAnchor($0) }
-        planeEntities = [:]
-        planeIsHorizontal = [:]
-        refreshPlaneStats()
-        livePending = []
-        liveMeasurements = []
+        if hasRun {
+            arView.session.run(config)
+            return
+        }
+        hasRun = true
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     }
 
+    @ObservationIgnored private var hasRun = false
+
     public func pause() {
+        guard isRunning else { return }
+        isRunning = false
         arView.session.pause()
     }
 
-    /// Adds the reticle point. The second point completes a distance.
+    /// Adds the reticle point. Completes the measurement when the tool has all its
+    /// points, or when an area is closed on its first point.
     /// - Returns: true when a point was added.
     @discardableResult
     public func addLivePoint() -> Bool {
         guard let p = reticle else { return false }
-        livePending.append(p)
-        if livePending.count == 2 {
-            if case .success(let r) = MeasurementCalculator.compute(.distance, points: livePending) {
-                liveMeasurements.append(LiveMeasurement(points: livePending.map(\.world), result: r))
-            }
-            livePending = []
+        liveNotice = nil
+        if tool == .area, livePending.count >= 3, reticleSnapped, p.world == livePending[0].world {
+            finishLive()
+            return true
         }
+        livePending.append(p)
+        if let n = tool.fixedPointCount, livePending.count >= n { finishLive() }
         return true
     }
 
+    /// True when the open measurement (polyline, area) has enough points to finish.
+    public var canFinishLive: Bool {
+        tool.fixedPointCount == nil && livePending.count >= tool.minPoints
+    }
+
+    /// Completes the pending points as a measurement of the current tool.
+    public func finishLive() {
+        let points = livePending
+        livePending = []
+        switch MeasurementCalculator.compute(tool, points: points) {
+        case .success(let r):
+            liveMeasurements.append(LiveMeasurement(kind: tool, points: points, result: r))
+        case .failure(let reason):
+            liveNotice = reason.message
+        }
+    }
+
     public func undoLive() {
+        liveNotice = nil
         if !livePending.isEmpty { livePending.removeLast() } else if !liveMeasurements.isEmpty { liveMeasurements.removeLast() }
     }
 
-    /// Running distance from the pending point to the reticle.
+    public func clearLive() {
+        livePending = []
+        liveMeasurements = []
+        liveNotice = nil
+    }
+
+    /// The pending points plus the reticle, as they would be measured now.
+    public var liveDraftPoints: [ResolvedPoint] {
+        livePending + (reticle.map { [$0] } ?? [])
+    }
+
+    /// Running value of the measurement being placed, with the reticle as its next point.
     public var liveDraft: MeasurementResult? {
-        guard let a = livePending.first, let b = reticle else { return nil }
-        return try? MeasurementCalculator.compute(.distance, points: [a, b]).get()
+        var points = liveDraftPoints
+        if let n = tool.fixedPointCount, points.count > n { points = Array(points.prefix(n)) }
+        guard !livePending.isEmpty, points.count >= tool.minPoints else { return nil }
+        return try? MeasurementCalculator.compute(tool, points: points).get()
     }
 
     /// Screen position of a world point in the AR view, nil when off screen or behind.
@@ -116,6 +165,17 @@ public final class CaptureController: NSObject {
         let local = cam.transform.inverse * SIMD4<Float>(p, 1)
         guard local.z < 0 else { return nil }
         return arView.project(p)
+    }
+
+    /// Existing live point nearest the screen centre, within the snap radius.
+    private func snapTarget(center: CGPoint) -> ResolvedPoint? {
+        var best: (ResolvedPoint, CGFloat)?
+        for p in livePending + liveMeasurements.flatMap(\.points) {
+            guard let s = project(p.world) else { continue }
+            let d = hypot(s.x - center.x, s.y - center.y)
+            if d <= snapRadius, d < (best?.1 ?? .infinity) { best = (p, d) }
+        }
+        return best?.0
     }
 
     private func updateReticle(_ frame: ARFrame) {
@@ -133,6 +193,7 @@ public final class CaptureController: NSObject {
         }
         guard let (r, source) = hit else {
             reticle = nil
+            reticleSnapped = false
             reticleRefusal = tier == .precision ? RefusalReason.noDepth.message : RefusalReason.noSurface.message
             return
         }
@@ -142,7 +203,15 @@ public final class CaptureController: NSObject {
         if n.dot(camPos - world) < 0 { n = -n }
         let d = (world - camPos).norm
         let sigma = ErrorModel.forSource(source).sigma(cameraDistance: d)
-        reticle = ResolvedPoint(world: world, source: source, sigma: sigma, cameraDistance: d, normal: n)
+        let hitPoint = ResolvedPoint(world: world, source: source, sigma: sigma, cameraDistance: d, normal: n)
+        // Surface angles need the surface under the reticle, so they never snap to points.
+        if tool != .surfaceAngle, let snap = snapTarget(center: center) {
+            reticle = snap
+            reticleSnapped = true
+        } else {
+            reticle = hitPoint
+            reticleSnapped = false
+        }
         reticleRefusal = nil
     }
 
@@ -211,17 +280,20 @@ public final class CaptureController: NSObject {
         hasWall = planeIsHorizontal.values.contains(false)
     }
 
+    /// Runs every frame, so it only writes when something changed: each write to an
+    /// observed property redraws the capture screen.
     private func updateTracking(_ camera: ARCamera) {
+        let normal: Bool, message: String?
         switch camera.trackingState {
         case .normal:
-            isTrackingNormal = true
-            trackingMessage = nil
+            normal = true
+            message = nil
         case .notAvailable:
-            isTrackingNormal = false
-            trackingMessage = "Camera not ready"
+            normal = false
+            message = "Camera not ready"
         case .limited(let reason):
-            isTrackingNormal = false
-            trackingMessage = switch reason {
+            normal = false
+            message = switch reason {
             case .initializing: "Move the phone slowly"
             case .excessiveMotion: "Move slower"
             case .insufficientFeatures: "Point at something with more detail or light"
@@ -229,6 +301,8 @@ public final class CaptureController: NSObject {
             @unknown default: "Move the phone slowly"
             }
         }
+        if isTrackingNormal != normal { isTrackingNormal = normal }
+        if trackingMessage != message { trackingMessage = message }
     }
 
     private func updateDepthRange(_ frame: ARFrame) {
@@ -241,7 +315,10 @@ public final class CaptureController: NSObject {
         guard let base = CVPixelBufferGetBaseAddress(map) else { return }
         let row = base.advanced(by: (h / 2) * CVPixelBufferGetBytesPerRow(map)).assumingMemoryBound(to: Float32.self)
         let d = Double(row[w / 2])
-        depthRange = if !(d > 0) { .none } else if d < 0.5 { .tooClose(d) } else if d > 3 { .tooFar(d) } else { .good(d) }
+        // Round to 0.1 m so the indicator only redraws when its text changes.
+        let shown = (d * 10).rounded() / 10
+        let range: DepthRange = if !(d > 0) { .none } else if d < 0.5 { .tooClose(shown) } else if d > 3 { .tooFar(shown) } else { .good(shown) }
+        if range != depthRange { depthRange = range }
     }
 }
 
@@ -251,7 +328,7 @@ extension CaptureController: @preconcurrency ARSessionDelegate {
     public func session(_ session: ARSession, didUpdate frame: ARFrame) {
         updateTracking(frame.camera)
         if tier == .precision { updateDepthRange(frame) }
-        if isTrackingNormal { updateReticle(frame) } else { reticle = nil }
+        if isTrackingNormal { updateReticle(frame) } else if reticle != nil { reticle = nil }
     }
 
     public func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
@@ -278,10 +355,14 @@ extension CaptureController: @preconcurrency ARSessionDelegate {
     }
 }
 
-/// A distance measured live in the AR view; saved with the next capture.
-public struct LiveMeasurement: Sendable, Equatable {
-    public var points: [Vec3]
+/// A measurement made live in the AR view; saved with every photo taken in the session.
+public struct LiveMeasurement: Sendable, Equatable, Identifiable {
+    public let id = UUID()
+    public var kind: MeasurementKind
+    public var points: [ResolvedPoint]
     public var result: MeasurementResult
+
+    public var world: [Vec3] { points.map(\.world) }
 }
 
 public enum CaptureError: LocalizedError {
