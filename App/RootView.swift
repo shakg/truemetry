@@ -26,12 +26,15 @@ struct RootView: View {
                     }
             }
             .fullScreenCover(item: $captureProject) { project in
-                CaptureView(project: project) { capture in
+                CaptureView(project: project) { exit in
                     captureProject = nil
-                    guard let capture else { return }
                     var p = NavigationPath()
                     p.append(project)
-                    p.append(capture)
+                    switch exit {
+                    case .cancel: return
+                    case .finish: break
+                    case .open(let capture): p.append(capture)
+                    }
                     path = p
                 }
             }
