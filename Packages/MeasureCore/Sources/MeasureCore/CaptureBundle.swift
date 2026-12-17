@@ -19,6 +19,9 @@ public struct CaptureMeta: Equatable, Sendable, Codable {
     public var trackingState: String
     /// Depth map size (width, height); nil when the capture has no depth.
     public var depthSize: Vec2?
+    /// Clockwise quarter turns from the sensor image to upright display (0...3).
+    /// A portrait iPhone capture is 1. Optional in JSON, default 0.
+    public var displayRotation: Int
 
     public init(
         schemaVersion: Int = CaptureMeta.currentSchemaVersion,
@@ -30,7 +33,8 @@ public struct CaptureMeta: Equatable, Sendable, Codable {
         intrinsics: Matrix3,
         cameraTransform: Matrix4,
         trackingState: String,
-        depthSize: Vec2? = nil
+        depthSize: Vec2? = nil,
+        displayRotation: Int = 0
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -42,14 +46,19 @@ public struct CaptureMeta: Equatable, Sendable, Codable {
         self.cameraTransform = cameraTransform
         self.trackingState = trackingState
         self.depthSize = depthSize
+        self.displayRotation = ((displayRotation % 4) + 4) % 4
     }
 
     public var cameraIntrinsics: CameraIntrinsics { CameraIntrinsics(matrix: intrinsics, imageSize: imageSize) }
 
     public var camera: CameraModel? { CameraModel(intrinsics: cameraIntrinsics, cameraToWorld: cameraTransform) }
 
+    /// Sensor-to-display pixel mapping for this photo.
+    public var display: DisplayRotation { DisplayRotation(quarterTurns: displayRotation, sensorSize: imageSize) }
+
     enum CodingKeys: String, CodingKey {
         case schemaVersion, id, deviceModel, tier, createdAt, imageSize, intrinsics, cameraTransform, trackingState, depthSize
+        case displayRotation
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +73,11 @@ public struct CaptureMeta: Equatable, Sendable, Codable {
         cameraTransform = try c.decode(Matrix4.self, forKey: .cameraTransform)
         trackingState = try c.decode(String.self, forKey: .trackingState)
         depthSize = c.contains(.depthSize) ? try Self.size(c, .depthSize) : nil
+        let turns = try c.decodeIfPresent(Int.self, forKey: .displayRotation) ?? 0
+        guard (0...3).contains(turns) else {
+            throw DecodingError.dataCorruptedError(forKey: .displayRotation, in: c, debugDescription: "Expected 0...3")
+        }
+        displayRotation = turns
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -78,6 +92,7 @@ public struct CaptureMeta: Equatable, Sendable, Codable {
         try c.encode(cameraTransform, forKey: .cameraTransform)
         try c.encode(trackingState, forKey: .trackingState)
         if let depthSize { try c.encode([depthSize.x, depthSize.y], forKey: .depthSize) }
+        try c.encode(displayRotation, forKey: .displayRotation)
     }
 
     private static func size(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> Vec2 {
@@ -171,6 +186,58 @@ public enum CaptureBundleCodec {
 
     // MARK: Folder
 
+    // MARK: Files in memory
+
+    /// The bundle's files by name (see `CaptureBundle`). Storage keeps these as data
+    /// fields; `write(_:into:)` puts them in a folder.
+    public static func files(of bundle: CaptureBundle) throws -> [String: Data] {
+        var meta = bundle.meta
+        meta.depthSize = bundle.depth.map(\.size)
+        let enc = encoder()
+        var out: [String: Data] = [
+            metaFile: try enc.encode(meta),
+            planesFile: try enc.encode(bundle.planes),
+        ]
+        if let photo = bundle.photo { out[photoFile] = photo }
+        if let depth = bundle.depth {
+            out[depthFile] = encodeDepth(depth.depth)
+            if !depth.confidence.isEmpty { out[confidenceFile] = Data(depth.confidence) }
+        }
+        return out
+    }
+
+    /// Decodes a bundle from its files. A missing photo is allowed (it may still be syncing).
+    public static func decode(files: [String: Data]) throws -> CaptureBundle {
+        func load(_ name: String) throws -> Data {
+            guard let d = files[name] else { throw CaptureBundleError.missingFile(name) }
+            return d
+        }
+        let dec = decoder()
+        let meta = try dec.decode(CaptureMeta.self, from: load(metaFile))
+        guard meta.schemaVersion <= CaptureMeta.currentSchemaVersion else {
+            throw CaptureBundleError.unsupportedSchema(meta.schemaVersion)
+        }
+        guard meta.camera != nil else { throw CaptureBundleError.invalidCamera }
+        let planes = try dec.decode([SurfacePlane].self, from: load(planesFile))
+
+        var depth: DepthMap?
+        if let size = meta.depthSize {
+            let w = Int(size.x), h = Int(size.y)
+            let values = try decodeDepth(load(depthFile), count: w * h)
+            var confidence: [UInt8] = []
+            if let c = files[confidenceFile] {
+                confidence = [UInt8](c)
+                guard confidence.count == w * h else {
+                    throw CaptureBundleError.badDepthSize(expected: w * h, actual: confidence.count)
+                }
+            }
+            depth = DepthMap(width: w, height: h, depth: values, confidence: confidence)
+        }
+        return CaptureBundle(meta: meta, planes: planes, depth: depth, photo: files[photoFile])
+    }
+
+    // MARK: Folder
+
     /// Writes the bundle into `directory/<folderName>` atomically: files go to a temporary
     /// sibling folder first, which then replaces any existing bundle. Returns the folder URL.
     @discardableResult
@@ -180,19 +247,8 @@ public enum CaptureBundleCodec {
         let tmp = directory.appendingPathComponent(".\(bundle.folderName).tmp-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         do {
-            var meta = bundle.meta
-            meta.depthSize = bundle.depth.map(\.size)
-            let enc = encoder()
-            try enc.encode(meta).write(to: tmp.appendingPathComponent(metaFile))
-            try enc.encode(bundle.planes).write(to: tmp.appendingPathComponent(planesFile))
-            if let photo = bundle.photo {
-                try photo.write(to: tmp.appendingPathComponent(photoFile))
-            }
-            if let depth = bundle.depth {
-                try encodeDepth(depth.depth).write(to: tmp.appendingPathComponent(depthFile))
-                if !depth.confidence.isEmpty {
-                    try Data(depth.confidence).write(to: tmp.appendingPathComponent(confidenceFile))
-                }
+            for (name, data) in try files(of: bundle) {
+                try data.write(to: tmp.appendingPathComponent(name))
             }
             try replace(dest, with: tmp)
         } catch {
@@ -224,37 +280,14 @@ public enum CaptureBundleCodec {
 
     /// Reads a bundle folder. The photo is loaded only when `loadPhoto` is true.
     public static func read(from folder: URL, loadPhoto: Bool = false) throws -> CaptureBundle {
-        func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
-        func load(_ name: String) throws -> Data {
-            guard FileManager.default.fileExists(atPath: file(name).path) else { throw CaptureBundleError.missingFile(name) }
-            return try Data(contentsOf: file(name))
+        var files: [String: Data] = [:]
+        var names = [metaFile, planesFile, depthFile, confidenceFile]
+        if loadPhoto { names.append(photoFile) }
+        for name in names {
+            let url = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) { files[name] = try Data(contentsOf: url) }
         }
-
-        let dec = decoder()
-        let meta = try dec.decode(CaptureMeta.self, from: load(metaFile))
-        guard meta.schemaVersion <= CaptureMeta.currentSchemaVersion else {
-            throw CaptureBundleError.unsupportedSchema(meta.schemaVersion)
-        }
-        guard meta.camera != nil else { throw CaptureBundleError.invalidCamera }
-        let planes = try dec.decode([SurfacePlane].self, from: load(planesFile))
-
-        var depth: DepthMap?
-        if let size = meta.depthSize {
-            let w = Int(size.x), h = Int(size.y)
-            let values = try decodeDepth(load(depthFile), count: w * h)
-            var confidence: [UInt8] = []
-            if FileManager.default.fileExists(atPath: file(confidenceFile).path) {
-                confidence = [UInt8](try load(confidenceFile))
-                guard confidence.count == w * h else {
-                    throw CaptureBundleError.badDepthSize(expected: w * h, actual: confidence.count)
-                }
-            }
-            depth = DepthMap(width: w, height: h, depth: values, confidence: confidence)
-        }
-
-        let photo = loadPhoto && FileManager.default.fileExists(atPath: file(photoFile).path)
-            ? try load(photoFile) : nil
-        return CaptureBundle(meta: meta, planes: planes, depth: depth, photo: photo)
+        return try decode(files: files)
     }
 }
 

@@ -18,7 +18,7 @@ public enum DeviceTier: String, Codable, Sendable {
 }
 
 public enum MeasureCore {
-    public static let version = "0.2.0"
+    public static let version = "0.3.0"
 
     /// Euclidean distance between two world points, in metres.
     public static func distance(_ a: Vec3, _ b: Vec3) -> Double {
