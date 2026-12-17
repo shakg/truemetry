@@ -56,7 +56,7 @@ struct ProjectsView: View {
     @ViewBuilder private var emptyState: some View {
         if projects.isEmpty {
             ContentUnavailableView("No projects", systemImage: "folder",
-                                   description: Text("Tap Capture to start your first project."))
+                                   description: Text("Tap Measure to start your first project."))
         } else if filtered.isEmpty {
             ContentUnavailableView.search(text: search)
         }
@@ -66,7 +66,7 @@ struct ProjectsView: View {
         Button {
             if let p = try? Store.currentProject(in: context) { onCapture(p) }
         } label: {
-            Label("Capture", systemImage: "camera.fill")
+            Label("Measure", systemImage: "camera.fill")
                 .font(.title3.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 56)
         }

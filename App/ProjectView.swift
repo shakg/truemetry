@@ -31,7 +31,7 @@ struct ProjectView: View {
         .overlay {
             if captures.isEmpty {
                 ContentUnavailableView("No captures yet", systemImage: "camera",
-                                       description: Text("Tap Capture and take a photo to measure."))
+                                       description: Text("Tap Measure to open the camera and measure live."))
             }
         }
         .navigationTitle(project.name)
@@ -46,7 +46,7 @@ struct ProjectView: View {
             Button {
                 onCapture(project)
             } label: {
-                Label("Capture", systemImage: "camera.fill")
+                Label("Measure", systemImage: "camera.fill")
                     .font(.title3.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 56)
             }

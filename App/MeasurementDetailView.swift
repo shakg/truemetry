@@ -13,7 +13,7 @@ struct MeasurementDetailView: View {
     @State private var manualError: String?
 
     private var unit: LengthUnit { LengthUnit(rawValue: unitRaw) ?? .centimetres }
-    private var isLength: Bool { [.distance, .polyline, .height].contains(measurement.kind) }
+    private var isLength: Bool { measurement.kind.isLength }
 
     var body: some View {
         NavigationStack {
