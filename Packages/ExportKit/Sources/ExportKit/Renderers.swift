@@ -219,7 +219,8 @@ public enum PDFReport {
             text("Measurement report · \(dateText)", at: CGPoint(x: content.minX, y: y), size: 14, color: .darkGray)
             y += 24
             let n = project.captures.reduce(0) { $0 + $1.items.count }
-            text("\(project.captures.count) captures · \(n) measurements", at: CGPoint(x: content.minX, y: y), size: 14, color: .darkGray)
+            let c = project.captures.count
+            text("\(c) \(c == 1 ? "capture" : "captures") · \(n) \(n == 1 ? "measurement" : "measurements")", at: CGPoint(x: content.minX, y: y), size: 14, color: .darkGray)
             text("Values show ± (about 95% confidence). Source: LiDAR depth, detected Surface, or Manual tape value.",
                  in: CGRect(x: content.minX, y: content.maxY - 40, width: content.width, height: 40), size: 10, color: .gray)
 
@@ -228,7 +229,7 @@ public enum PDFReport {
                 ctx.beginPage()
                 text(capture.title, at: CGPoint(x: content.minX, y: content.minY), size: 16, weight: .semibold)
                 let tier = capture.meta.tier == .precision ? "Precision (LiDAR)" : "Surface"
-                text("\(capture.meta.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(tier)",
+                text("\(tier) · \(capture.items.count) measurements",
                      at: CGPoint(x: content.minX, y: content.minY + 22), size: 10, color: .darkGray)
                 let font: CGFloat = 10
                 let tableH = TableDrawer.height(rows: capture.items.count, fontSize: font)
