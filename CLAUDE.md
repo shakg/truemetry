@@ -6,11 +6,13 @@ iOS measuring app: accuracy, stability and iCloud sync come first. Read docs/PRD
 - Never edit .xcodeproj (it is not committed); change project.yml and run `xcodegen`.
 - All geometry and measurement maths goes in Packages/MeasureCore and must have unit tests.
 - MeasureCore imports only Foundation and simd. No ARKit, UIKit or SwiftUI there.
+- MeasureCore maths uses stdlib `SIMD3<Double>` (`Vec3`) and its own `Matrix3`/`Matrix4`; Apple `simd` types only in `#if canImport(simd)` conversions, so the package stays testable on Linux.
 - Store points in world coordinates of the capture, never pixels.
 - Every measurement carries a source (surface, lidar, manual) and an error estimate.
 
 ## Commands
 - Core tests: `cd Packages/MeasureCore && swift test`
+- Core tests without a Mac (MeasureCore builds on Linux): `docker run --rm -v "$PWD/Packages/MeasureCore":/pkg -w /pkg swift:6.2-noble swift test`
 - Generate project: `xcodegen`
 - Device build: `xcodebuild -scheme Truemetry -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`
 - Simulator build: `xcodebuild -scheme Truemetry -destination 'platform=iOS Simulator,name=iPhone 17' build`

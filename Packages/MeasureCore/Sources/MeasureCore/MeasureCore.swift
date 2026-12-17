@@ -1,5 +1,4 @@
 import Foundation
-import simd
 
 /// Where a measured value comes from. Every measurement carries one.
 public enum MeasurementSource: String, Codable, Sendable, CaseIterable {
@@ -19,10 +18,10 @@ public enum DeviceTier: String, Codable, Sendable {
 }
 
 public enum MeasureCore {
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
 
     /// Euclidean distance between two world points, in metres.
-    public static func distance(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
-        simd_distance(a, b)
+    public static func distance(_ a: Vec3, _ b: Vec3) -> Double {
+        (a - b).norm
     }
 }
