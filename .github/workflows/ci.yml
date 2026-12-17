@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Intel image: the arm64 macos-26 pool was out of capacity (jobs never started).
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          brew install xcodegen
+
+      - name: MeasureCore tests
+        working-directory: Packages/MeasureCore
+        run: swift test
+
+      - name: Generate Xcode project
+        run: xcodegen
+
+      - name: Build for device (unsigned)
+        run: |
+          xcodebuild build -project Truemetry.xcodeproj -scheme Truemetry \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO | tail -n 50
+          exit ${PIPESTATUS[0]}
+
+      - name: Pick simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | test("iOS")) | {k: .key, d: .value[]}
+             | select(.d.name | startswith("iPhone"))]
+            | sort_by(.k) | last | .d.udid')
+          echo "Using simulator $UDID"
+          xcrun simctl list devices | grep "$UDID"
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Build for simulator
+        run: |
+          xcodebuild build -project Truemetry.xcodeproj -scheme Truemetry \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO | tail -n 50
+          exit ${PIPESTATUS[0]}
+
+      - name: Launch app and take screenshots
+        run: |
+          set -euo pipefail
+          APP=build/sim/Build/Products/Debug-iphonesimulator/Truemetry.app
+          BUNDLE_ID=app.truemetry.Truemetry
+          mkdir -p screenshots
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl install "$SIM_UDID" "$APP"
+          for mode in light dark; do
+            xcrun simctl ui "$SIM_UDID" appearance "$mode"
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" || true
+            xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+            sleep 6
+            xcrun simctl io "$SIM_UDID" screenshot "screenshots/launch-$mode.png"
+          done
+          ls -la screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
+
+      # Artifacts need a download; this branch lets screenshots be viewed
+      # straight on GitHub and fetched through the API.
+      - name: Publish screenshots to ci-screenshots branch
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DIR="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          WORK=$(mktemp -d)
+          cd "$WORK"
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin ci-screenshots; then git checkout -q FETCH_HEAD; fi
+          git checkout -q --orphan publish
+          rm -rf "$DIR" && mkdir -p "$DIR"
+          cp "$GITHUB_WORKSPACE"/screenshots/*.png "$DIR"/
+          git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -qm "Screenshots for $DIR at $GITHUB_SHA"
+          git push -qf origin publish:ci-screenshots
+          {
+            echo "## Simulator screenshots ($DIR)"
+            for f in "$DIR"/*.png; do
+              echo "<img src=\"https://github.com/${GITHUB_REPOSITORY}/blob/ci-screenshots/$f?raw=true\" width=\"300\">"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Truemetry-simulator-app
+          path: build/sim/Build/Products/Debug-iphonesimulator/Truemetry.app
